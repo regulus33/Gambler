@@ -92,6 +92,7 @@ public:
     void randomizeProbabilityUniform() { seq.randomizeProbabilityUniform(); }
     void setProbabilityDivisionLevel(int level) { seq.setProbabilityDivisionLevel(level); }
     int getProbabilityDivisionLevel() const { return seq.probabilityDivisionLevel(); }
+    void syncProbabilityFromState() { seq.syncProbabilityFromState(); }
     int getProbabilityGridDim() const { return seq.probabilityGridDim(); }
     
     // ========================================

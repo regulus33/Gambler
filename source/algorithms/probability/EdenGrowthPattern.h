@@ -2,6 +2,7 @@
 
 #include "Grid.h"
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -66,6 +67,16 @@ public:
 
         while (activeCount() > target) shrinkOne();
         while (activeCount() < target) growOne();
+    }
+
+    // Take over an existing pattern (e.g. one restored from saved state). Shrinking
+    // removes its cells in a random order, since the order they grew in is unknown.
+    void adopt (const Cells& active) {
+        clear();
+        for (int i = 0; i < grid_.cellCount(); ++i)
+            if (active[static_cast<std::size_t> (i)]) growthOrder_.push_back (i);
+        std::shuffle (growthOrder_.begin(), growthOrder_.end(), rng_);
+        for (int i : growthOrder_) cells_[static_cast<std::size_t> (i)] = true;
     }
 
     int activeCount() const noexcept {

@@ -856,3 +856,29 @@ TEST_CASE ("Old state with Bake range on loads with Bake on", "[bridge][bake][st
     f.processor.loadStateFromXml (*xml);
     REQUIRE (f.state().getBake());
 }
+
+// Reopening an AUv3 (or loading a session or preset) restores state into the processor;
+// the chance grid must come back at the size it was saved with, not the default 8x8.
+TEST_CASE ("The chance grid keeps its size and pattern through a state save and load", "[bridge][probability][state]") {
+    BridgeFixture f;
+    f.send ("probDivision");  // 8x8 -> 4x4
+    f.send ("setProbPercent", payload ({ { "percent", 50 } }));
+    const auto before = f.snapshot();
+    REQUIRE (static_cast<int> (before["probDim"]) == 4);
+
+    juce::MemoryBlock saved;
+    f.processor.getStateInformation (saved);
+
+    BridgeFixture reopened;
+    reopened.processor.setStateInformation (saved.getData(), static_cast<int> (saved.getSize()));
+    const auto after = reopened.snapshot();
+    REQUIRE (static_cast<int> (after["probDim"]) == 4);
+    REQUIRE (static_cast<int> (after["probPercent"]) == static_cast<int> (before["probPercent"]));
+    for (int i = 0; i < 64; ++i) REQUIRE (static_cast<bool> (after["prob"][i]) == static_cast<bool> (before["prob"][i]));
+
+    // Changing the chance afterwards grows the restored pattern instead of replacing it
+    reopened.send ("setProbPercent", payload ({ { "percent", 75 } }));
+    const auto grown = reopened.snapshot();
+    for (int i = 0; i < 64; ++i)
+        if (static_cast<bool> (before["prob"][i])) REQUIRE (static_cast<bool> (grown["prob"][i]));
+}

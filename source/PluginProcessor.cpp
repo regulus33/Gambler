@@ -433,6 +433,7 @@ void PluginProcessor::setStateInformation (const void* data, int sizeInBytes) {
             // Load InternalState (non-MIDI-mappable state: step notes, modulations, etc.)
             if (auto* internalStateXml = rootXml->getChildByName (InternalState::IDs::ROOT_TYPE)) {
                 internalState.setState (juce::ValueTree::fromXml (*internalStateXml));
+                getState().syncProbabilityFromState(); // the chance grid lives partly in memory
                 DBG ("  - InternalState loaded (step notes, modulations, etc.)");
             }
 
@@ -974,6 +975,7 @@ void PluginProcessor::loadStateFromXml (const juce::XmlElement& xml) {
     // Load InternalState (non-MIDI-mappable state: step notes, modulations, etc.)
     if (auto* internalStateXml = xml.getChildByName (InternalState::IDs::ROOT_TYPE)) {
         internalState.setState (juce::ValueTree::fromXml (*internalStateXml));
+        getState().syncProbabilityFromState(); // the chance grid lives partly in memory
         DBG ("  - InternalState loaded (step notes, modulations, etc.)");
     }
 

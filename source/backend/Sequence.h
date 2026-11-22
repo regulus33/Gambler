@@ -132,6 +132,21 @@ public:
         setProbabilityPercentage(currentProbabilityPercentage);
     }
 
+    /** Rebuild the in-memory pattern from saved state (grid size and cells) after a state load. */
+    void syncProbabilityFromState() {
+        const int dim = dimForLevel(internal.getProbabilityDivisionLevel());
+        probabilityPattern.setGridDim(dim);
+        algorithms::probability::EdenGrowthPattern::Cells active{};
+        int count = 0;
+        for (int cell = 0; cell < dim * dim; ++cell) {
+            const bool on = playProbability(tickToUnderlyingIndex(cell));
+            active[static_cast<std::size_t>(cell)] = on;
+            if (on) ++count;
+        }
+        probabilityPattern.adopt(active);
+        currentProbabilityPercentage = juce::roundToInt(100.0 * count / (dim * dim));
+    }
+
     int probabilityDivisionLevel() const {
         return internal.getProbabilityDivisionLevel();
     }
