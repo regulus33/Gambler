@@ -1040,7 +1040,7 @@ SCENARIO("MIDI-mapped substep editing: full switch-and-edit workflow",
 // NON-DESTRUCTIVE SCALE QUANTIZATION (DISPLAY)
 // ============================================================================
 //
-// With PREF_DESTRUCTIVE_SCALE / PREF_DESTRUCTIVE_RANGE OFF (default), the raw
+// With Bake (PREF_BAKE) OFF (default), the raw
 // step notes stored in state are never rewritten when the user edits the
 // scale via the PianoRollComponent. Instead, every UI surface that shows a
 // step note reads through a "quantized" getter on SequenceState, so the
@@ -1067,10 +1067,7 @@ SCENARIO("Non-destructive scale quantization updates every display surface",
 
         // Sanity: destructive modes are off by default
         REQUIRE_FALSE(app.processor().getAPVTS()
-                          .getRawParameterValue(Params::Keys::ID::PREF_DESTRUCTIVE_SCALE)
-                          ->load() >= 0.5f);
-        REQUIRE_FALSE(app.processor().getAPVTS()
-                          .getRawParameterValue(Params::Keys::ID::PREF_DESTRUCTIVE_RANGE)
+                          .getRawParameterValue(Params::Keys::ID::PREF_BAKE)
                           ->load() >= 0.5f);
 
         // Fixture: 8 raw notes, one per step, covering quantization boundary cases.
@@ -1545,12 +1542,11 @@ inline void enableDestructive(TestApp& app, bool scale, bool range) {
     // Same code path as DestructiveToggleButton::mouseDown → setParamOn.
     // The APVTS parameterChanged callback in PluginProcessor triggers
     // bakeAllExistingNotes() on the OFF→ON transition.
+    // Bake scale and Bake range used to be separate; either now turns on the one Bake
+    // setting, which commits notes to the scale AND the ranges.
     auto& apvts = app.processor().getAPVTS();
-    if (scale)
-        if (auto* p = apvts.getParameter(Params::Keys::ID::PREF_DESTRUCTIVE_SCALE))
-            p->setValueNotifyingHost(1.0f);
-    if (range)
-        if (auto* p = apvts.getParameter(Params::Keys::ID::PREF_DESTRUCTIVE_RANGE))
+    if (scale || range)
+        if (auto* p = apvts.getParameter(Params::Keys::ID::PREF_BAKE))
             p->setValueNotifyingHost(1.0f);
 }
 
@@ -2437,156 +2433,8 @@ SCENARIO("MIDI-driven destructive scale quantization bakes notes and freezes on 
 // DESTRUCTIVE RANGE QUANTIZATION (UI-driven)
 // ============================================================================
 //
-// Tests destructive-range mode with scale {C, E, G}. When range-destructive is
-// enabled, bakeAllExistingNotes() clamps raw notes to the range (but does NOT
-// apply scale since bakeS is false). After that, changing the range does NOT
-// retroactively update existing notes.
-
-SCENARIO("Destructive range quantization bakes notes and freezes on range shift",
-         "[user-story][range][quantization][destructive]") {
-    GamblerTestInitialiser juceInit;
-    using namespace SRT;
-
-    GIVEN("A paused app with raw fixture, range [50,109], scale {C, E, G}") {
-        TestApp app;
-        auto& state = app.state();
-
-        app.navBar().clickPlayPause();
-        app.processMessages();
-
-        writeFixture(state);
-        setRange(app, 50, 109, false);
-        setScaleCEG(app, false);
-        app.processMessages();
-
-        REQUIRE(state.getScaleRangeMin() == 50);
-        REQUIRE(state.getScaleRangeMax() == 109);
-        checkScaleCEG(state);
-
-        WHEN("User enables destructive range mode") {
-            enableDestructive(app, false, true);
-            app.processMessages();
-
-            // bake() with destructiveRange ON clamps to [50,109] — all raws
-            // are already inside, so clamping is a no-op. bake() does NOT
-            // apply scale when only destructiveRange is ON (bakeS is false).
-            THEN("Raw storage is unchanged (all raws already inside [50,109])") {
-                checkRaw(state, RAW, 8);
-            }
-            // quantize() skips range (destructiveRange=true), but still
-            // applies scale (destructiveScale=false).
-            AND_THEN("Quantized getters match CEG (scale still applied by display)") {
-                checkQuantized(state, CEG, 8);
-            }
-            AND_THEN("SequenceGrid shows quantized colours") {
-                checkGrid(app, CEG, 8);
-            }
-            AND_THEN("state.tick() plays scale-quantized values") {
-                checkPlayback(state, CEG, 8);
-            }
-        }
-
-        WHEN("User enables destructive range, then tightens range to [50, 71]") {
-            enableDestructive(app, false, true);
-            app.processMessages();
-
-            checkRaw(state, RAW, 8);
-
-            setRange(app, 50, 71, false);
-            app.processMessages();
-
-            REQUIRE(state.getScaleRangeMin() == 50);
-            REQUIRE(state.getScaleRangeMax() == 71);
-
-            // bakeAllExistingNotes only ran on the OFF->ON transition (with
-            // old range [50,109]). Changing the range afterward does NOT
-            // re-bake.
-            THEN("Raw storage is still unchanged (bake only ran once on transition)") {
-                checkRaw(state, RAW, 8);
-            }
-            // quantize() skips range (destructiveRange=true) but still
-            // applies scale. Without range clamping, all raws map to
-            // CEG-quantized values (same as full-range scale-only scenario).
-            AND_THEN("Quantized getters match CEG (range skipped, scale applied)") {
-                checkQuantized(state, CEG, 8);
-            }
-            AND_THEN("SequenceGrid shows CEG-quantized colours") {
-                checkGrid(app, CEG, 8);
-            }
-            AND_THEN("state.tick() plays CEG-quantized values") {
-                checkPlayback(state, CEG, 8);
-            }
-        }
-    }
-}
-
-// ============================================================================
-// DESTRUCTIVE RANGE QUANTIZATION (MIDI-driven)
-// ============================================================================
-
-SCENARIO("MIDI-driven destructive range quantization bakes notes and freezes on range shift",
-         "[user-story][range][quantization][destructive][midi-mapped]") {
-    GamblerTestInitialiser juceInit;
-    using namespace SRT;
-
-    GIVEN("A paused app with raw fixture, MIDI mappings, range [50,109], scale {C, E, G}") {
-        TestApp app;
-        auto& state = app.state();
-
-        app.navBar().clickPlayPause();
-        app.processMessages();
-
-        writeFixture(state);
-        setupMidiMappings(app);
-        setRange(app, 50, 109, true);
-        setScaleCEG(app, true);
-        app.processMessages();
-
-        REQUIRE(state.getScaleRangeMin() == 50);
-        REQUIRE(state.getScaleRangeMax() == 109);
-        checkScaleCEG(state);
-
-        WHEN("User enables destructive range mode") {
-            enableDestructive(app, false, true);
-            app.processMessages();
-
-            THEN("Raw storage unchanged (all raws inside [50,109])") {
-                checkRaw(state, RAW, 8);
-            }
-            AND_THEN("Quantized getters match CEG") {
-                checkQuantized(state, CEG, 8);
-            }
-            AND_THEN("state.tick() plays scale-quantized values") {
-                checkPlayback(state, CEG, 8);
-            }
-        }
-
-        WHEN("User enables destructive range, then tightens range to [50, 71] via MIDI") {
-            enableDestructive(app, false, true);
-            app.processMessages();
-            checkRaw(state, RAW, 8);
-
-            setRange(app, 50, 71, true);
-            app.processMessages();
-
-            REQUIRE(state.getScaleRangeMin() == 50);
-            REQUIRE(state.getScaleRangeMax() == 71);
-
-            THEN("Raw storage is still unchanged") {
-                checkRaw(state, RAW, 8);
-            }
-            AND_THEN("Quantized getters match CEG (range skipped, scale applied)") {
-                checkQuantized(state, CEG, 8);
-            }
-            AND_THEN("state.tick() plays CEG-quantized values") {
-                checkPlayback(state, CEG, 8);
-            }
-            AND_THEN("Active-note dot follows CEG-quantized values") {
-                checkActiveDot(app, CEG, 8);
-            }
-        }
-    }
-}
+// Bake range on its own no longer exists: Bake commits notes to the scale and the
+// ranges together, which the combined scenarios below cover.
 
 // ============================================================================
 // DESTRUCTIVE SCALE + RANGE COMBINED (UI-driven)
@@ -4161,8 +4009,7 @@ SCENARIO("Out-of-scale stored notes snap to scale on export (non-destructive)",
         TestApp app;
         MidiExportTest::resetSequenceToCleanState(app);
 
-        app.setBoolParam(Params::Keys::ID::PREF_DESTRUCTIVE_SCALE, false);
-        app.setBoolParam(Params::Keys::ID::PREF_DESTRUCTIVE_RANGE, false);
+        app.setBoolParam(Params::Keys::ID::PREF_BAKE, false);
 
         // C major: C(0), D(2), E(4), F(5), G(7), A(9), B(11)
         const std::set<int> cMajor = {0, 2, 4, 5, 7, 9, 11};
@@ -4193,7 +4040,7 @@ SCENARIO("Empty scale produces an empty exported file",
     GIVEN("A clean app with every scale note disabled") {
         TestApp app;
         MidiExportTest::resetSequenceToCleanState(app);
-        app.setBoolParam(Params::Keys::ID::PREF_DESTRUCTIVE_SCALE, false);
+        app.setBoolParam(Params::Keys::ID::PREF_BAKE, false);
         MidiExportTest::setScaleNotes(app, {});
 
         WHEN("MIDI is exported") {
@@ -4214,7 +4061,7 @@ SCENARIO("Single-pitch scale forces all exported notes to that pitch class",
     GIVEN("A clean app with only C enabled in the global scale") {
         TestApp app;
         MidiExportTest::resetSequenceToCleanState(app);
-        app.setBoolParam(Params::Keys::ID::PREF_DESTRUCTIVE_SCALE, false);
+        app.setBoolParam(Params::Keys::ID::PREF_BAKE, false);
         MidiExportTest::setScaleNotes(app, {0});
 
         // Spread the stored notes across an octave so the quantizer has work to do.
@@ -4239,8 +4086,7 @@ SCENARIO("Narrow range clamps exported pitches at export time (non-destructive)"
     GIVEN("A clean app, range [62, 65], destructive range OFF, all scale notes on") {
         TestApp app;
         MidiExportTest::resetSequenceToCleanState(app);
-        app.setBoolParam(Params::Keys::ID::PREF_DESTRUCTIVE_SCALE, false);
-        app.setBoolParam(Params::Keys::ID::PREF_DESTRUCTIVE_RANGE, false);
+        app.setBoolParam(Params::Keys::ID::PREF_BAKE, false);
         MidiExportTest::enableAllScaleNotes(app);
 
         app.state().setScaleRangeMin(62);
@@ -4273,8 +4119,7 @@ SCENARIO("Destructive scale bakes randomised notes at write time",
     GIVEN("A clean app with destructive scale ON and only C-major enabled") {
         TestApp app;
         MidiExportTest::resetSequenceToCleanState(app);
-        app.setBoolParam(Params::Keys::ID::PREF_DESTRUCTIVE_SCALE, true);
-        app.setBoolParam(Params::Keys::ID::PREF_DESTRUCTIVE_RANGE, false);
+        app.setBoolParam(Params::Keys::ID::PREF_BAKE, true);
 
         const std::set<int> cMajor = {0, 2, 4, 5, 7, 9, 11};
         MidiExportTest::setScaleNotes(app, cMajor);
@@ -4310,8 +4155,7 @@ SCENARIO("Destructive range clamps notes at write time",
     GIVEN("A clean app with destructive range ON and a tight [60, 64] window") {
         TestApp app;
         MidiExportTest::resetSequenceToCleanState(app);
-        app.setBoolParam(Params::Keys::ID::PREF_DESTRUCTIVE_RANGE, true);
-        app.setBoolParam(Params::Keys::ID::PREF_DESTRUCTIVE_SCALE, false);
+        app.setBoolParam(Params::Keys::ID::PREF_BAKE, true);
         MidiExportTest::enableAllScaleNotes(app);
 
         app.state().setScaleRangeMin(60);
@@ -4342,8 +4186,7 @@ SCENARIO("Non-destructive scale change re-quantises stored notes on export",
     GIVEN("A clean app with destructive scale OFF and a fixed stored melody") {
         TestApp app;
         MidiExportTest::resetSequenceToCleanState(app);
-        app.setBoolParam(Params::Keys::ID::PREF_DESTRUCTIVE_SCALE, false);
-        app.setBoolParam(Params::Keys::ID::PREF_DESTRUCTIVE_RANGE, false);
+        app.setBoolParam(Params::Keys::ID::PREF_BAKE, false);
         MidiExportTest::enableAllScaleNotes(app);
 
         // Store a chromatic ladder 60..67.
@@ -4414,8 +4257,7 @@ SCENARIO("Randomize All + tight scale + tight range stays within both",
     GIVEN("A clean app with C-pentatonic enabled and a one-octave range") {
         TestApp app;
         MidiExportTest::resetSequenceToCleanState(app);
-        app.setBoolParam(Params::Keys::ID::PREF_DESTRUCTIVE_SCALE, false);
-        app.setBoolParam(Params::Keys::ID::PREF_DESTRUCTIVE_RANGE, false);
+        app.setBoolParam(Params::Keys::ID::PREF_BAKE, false);
 
         const std::set<int> pent = {0, 2, 4, 7, 9};  // C major pentatonic
         MidiExportTest::setScaleNotes(app, pent);

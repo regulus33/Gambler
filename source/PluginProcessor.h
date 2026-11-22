@@ -296,6 +296,11 @@ private:
     // How many held MIDI notes currently map to each scale key (momentary mode).
     std::array<int, 12> heldScaleNotes {};
 
+    // The scale a held chord replaced (see syncScaleToChord); put back when the chord is let go.
+    // Written on the audio thread, and on the message thread when Latch is turned off.
+    std::array<std::atomic<bool>, 12> scaleBeforeChord {};
+    std::atomic<bool> scaleBeforeChordSaved { false };
+
     // How long a release waits for the next chord before it takes effect (see HeldNotes).
     static constexpr double chordReleaseGraceSeconds = 0.1;
 
@@ -373,7 +378,7 @@ private:
     // --- parameterChanged helpers (split by param category) ---
     void handlePrimaryRowParam(const juce::String& id, bool isOn);
     void handleSecondaryRowParam(const juce::String& id, bool isOn);
-    void handleDestructiveParam(const juce::String& id, bool isOn);
+    void handleBakeParam(const juce::String& id);
     void handlePresetCycleParam(const juce::String& id, bool isOn);
     void handleTransportParam(const juce::String& id, bool isOn);
     void handleClockParam(const juce::String& id, float newValue);

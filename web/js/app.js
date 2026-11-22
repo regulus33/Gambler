@@ -171,12 +171,11 @@
       keyLabels[pc].classList.toggle('is-active', pc === activePc);
     }
     $('#latch').classList.toggle('is-on', S.latch);
-    $('#bake-scale').classList.toggle('is-on', S.bakeScale);
-    $('#bake-range').classList.toggle('is-on', S.bakeRange);
+    $('#bake').classList.toggle('is-on', S.bake);
     const followNames = ['Chord off', 'Chord span', 'Chord exact'];
     $('#follow').textContent = followNames[S.rangeFollow || 0];
     $('#follow').classList.toggle('is-follow', !!S.rangeFollow);
-    $('#bake-range').classList.toggle('is-ignored', !!S.rangeFollow && S.bakeRange);
+    $('#bake').classList.toggle('is-ignored', !!S.rangeFollow && S.bake);
 
     // ---- range
     drawRanges();
@@ -655,9 +654,8 @@
   $('#stop').addEventListener('click', () => send('stop'));
   $('#subdiv').addEventListener('click', () => send('setParam', { id: 'subdivision', value: (S.subdivision + 1) % 4 }));
   $('#latch').addEventListener('click', () => send('setParam', { id: 'latch', value: !S.latch }));
-  $('#bake-scale').addEventListener('click', () => send('setParam', { id: 'bakeScale', value: !S.bakeScale }));
+  $('#bake').addEventListener('click', () => send('setParam', { id: 'bake', value: !S.bake }));
   $('#follow').addEventListener('click', () => send('setParam', { id: 'rangeFollow', value: ((S.rangeFollow || 0) + 1) % 3 }));
-  $('#bake-range').addEventListener('click', () => send('setParam', { id: 'bakeRange', value: !S.bakeRange }));
   $('#preset-prev').addEventListener('click', () => send('cyclePreset', { dir: -1 }));
   $('#preset-next').addEventListener('click', () => send('cyclePreset', { dir: 1 }));
 

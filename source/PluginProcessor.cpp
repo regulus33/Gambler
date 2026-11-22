@@ -399,6 +399,21 @@ void PluginProcessor::getStateInformation (juce::MemoryBlock& destData) {
 }
 
 // TODO: are we actually using this?
+/** Saved parameter state, upgraded from older versions: Bake scale and Bake range used to be two
+    settings and are now one Bake, which is on if either of them was. */
+static juce::ValueTree apvtsStateFromXml (const juce::XmlElement& xml) {
+    auto tree = juce::ValueTree::fromXml (xml);
+    const auto legacyRange = tree.getChildWithProperty ("id", Params::Keys::ID::LEGACY_PREF_BAKE_RANGE);
+    if (legacyRange.isValid()) {
+        if (static_cast<float> (legacyRange.getProperty ("value")) > 0.5f) {
+            auto bake = tree.getChildWithProperty ("id", Params::Keys::ID::PREF_BAKE);
+            if (bake.isValid()) bake.setProperty ("value", 1.0f, nullptr);
+        }
+        tree.removeChild (legacyRange, nullptr);
+    }
+    return tree;
+}
+
 void PluginProcessor::setStateInformation (const void* data, int sizeInBytes) {
     // Load XML from binary data
     std::unique_ptr<juce::XmlElement> rootXml (getXmlFromBinary (data, sizeInBytes));
@@ -410,7 +425,8 @@ void PluginProcessor::setStateInformation (const void* data, int sizeInBytes) {
 
             // Load APVTS parameters (MIDI-mappable state)
             if (auto* apvtsXml = rootXml->getChildByName (apvts.state.getType())) {
-                apvts.replaceState (juce::ValueTree::fromXml (*apvtsXml));
+                apvts.replaceState (apvtsStateFromXml (*apvtsXml));
+                scaleBeforeChordSaved = false; // the loaded scale is the one to keep
                 DBG ("  - APVTS loaded");
             }
 
@@ -476,7 +492,7 @@ void PluginProcessor::parameterChanged (const juce::String& parameterID, float n
     const bool isOn = newValue > 0.5f;
     handlePrimaryRowParam (parameterID, isOn);
     handleSecondaryRowParam (parameterID, isOn);
-    handleDestructiveParam (parameterID, isOn);
+    handleBakeParam (parameterID);
     handlePresetCycleParam (parameterID, isOn);
     handleTransportParam (parameterID, isOn);
     handleClockParam (parameterID, newValue);
@@ -598,15 +614,12 @@ void PluginProcessor::performShuffle() {
     }
 }
 
-void PluginProcessor::handleDestructiveParam (const juce::String& id, bool isOn) {
-    if (! isOn) return;
-    if (id == Params::Keys::ID::PREF_DESTRUCTIVE_SCALE) {
+/** Commit every stored note whenever Bake starts taking effect: when it is turned on, or when
+    Range Follows Chord is turned off while it is on. bakeAllExistingNotes() does nothing unless
+    Bake is active, so this is safe to call for any change of the two. */
+void PluginProcessor::handleBakeParam (const juce::String& id) {
+    if (id == Params::Keys::ID::PREF_BAKE || id == Params::Keys::ID::RANGE_FOLLOW)
         getState().bakeAllExistingNotes();
-        DBG ("DESTRUCTIVE_SCALE ON - baked all existing notes to current scale");
-    } else if (id == Params::Keys::ID::PREF_DESTRUCTIVE_RANGE) {
-        getState().bakeAllExistingNotes();
-        DBG ("DESTRUCTIVE_RANGE ON - baked all existing notes to current range");
-    }
 }
 
 void PluginProcessor::handlePresetCycleParam (const juce::String& id, bool isOn) {
@@ -855,6 +868,9 @@ void PluginProcessor::releaseHeldMidiNotes() {
 }
 
 void PluginProcessor::latchTurnedOff() {
+    // A latched chord is let go now (keys still down stay); syncScaleToChord brings back the scale
+    // it replaced. Keys toggled with Latch on and Range Follows Chord off are scale edits, not a
+    // chord over the scale, so they stay.
     getState().scaleQuantizer().heldNotes().applyReleasesNow (false);
     chordChanged();
 }
@@ -888,8 +904,22 @@ void PluginProcessor::syncScaleToChord() {
     auto& state = getState();
     const auto chord = state.scaleQuantizer().heldNotes().chord();
     std::array<bool, 12> pitchClasses {};
-    for (int n = 0; n <= 127; ++n)
-        if (chord.test (static_cast<size_t> (n))) pitchClasses[static_cast<size_t> (n % 12)] = true;
+
+    if (chord.none()) {
+        // The chord was let go: bring back the scale from before it, if a chord replaced one
+        if (! scaleBeforeChordSaved.exchange (false)) return;
+        for (int pc = 0; pc < 12; ++pc)
+            pitchClasses[static_cast<size_t> (pc)] = scaleBeforeChord[static_cast<size_t> (pc)].load();
+    } else {
+        // The first chord of a gesture: remember the scale it replaces
+        if (! scaleBeforeChordSaved.load()) {
+            for (int pc = 0; pc < 12; ++pc)
+                scaleBeforeChord[static_cast<size_t> (pc)].store (state.getGlobalScaleNote (pc));
+            scaleBeforeChordSaved.store (true);
+        }
+        for (int n = 0; n <= 127; ++n)
+            if (chord.test (static_cast<size_t> (n))) pitchClasses[static_cast<size_t> (n % 12)] = true;
+    }
 
     bool changed = false;
     for (int pc = 0; pc < 12; ++pc) {
@@ -936,7 +966,8 @@ void PluginProcessor::loadStateFromXml (const juce::XmlElement& xml) {
 
     // Load APVTS parameters (MIDI-mappable state)
     if (auto* apvtsXml = xml.getChildByName (apvts.state.getType())) {
-        apvts.replaceState (juce::ValueTree::fromXml (*apvtsXml));
+        apvts.replaceState (apvtsStateFromXml (*apvtsXml));
+        scaleBeforeChordSaved = false; // the loaded scale is the one to keep
         DBG ("  - APVTS loaded");
     }
 
@@ -1350,11 +1381,10 @@ void PluginProcessor::handleMidiMapping (const MidiMapping& mapping, int midiVal
             if (! isNoteOnOrCCPositive) latchTurnedOff();
             break;
 
+        // Bake scale and Bake range are one setting now; a mapping to either toggles it
         case MidiControlId::DESTRUCTIVE_SCALE:
-            toggleParamOnPress (Params::Keys::ID::PREF_DESTRUCTIVE_SCALE, isNoteOnOrCCPositive);
-            break;
         case MidiControlId::DESTRUCTIVE_RANGE:
-            toggleParamOnPress (Params::Keys::ID::PREF_DESTRUCTIVE_RANGE, isNoteOnOrCCPositive);
+            toggleParamOnPress (Params::Keys::ID::PREF_BAKE, isNoteOnOrCCPositive);
             break;
 
         case MidiControlId::BUTTON_DUPLICATE:

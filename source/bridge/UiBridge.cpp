@@ -31,8 +31,7 @@ namespace {
                 { "stop", MidiControlId::STOP },
                 { "subdivision", MidiControlId::SUBDIVISION_SLIDER },
                 { "latch", MidiControlId::SCALE_LATCH },
-                { "bake-scale", MidiControlId::DESTRUCTIVE_SCALE },
-                { "bake-range", MidiControlId::DESTRUCTIVE_RANGE },
+                { "bake", MidiControlId::DESTRUCTIVE_SCALE },
                 { "range", MidiControlId::NOTE_RANGE_MIN },
                 { "probability", MidiControlId::PROBABILITY_SLIDER },
                 { "preset-prev", MidiControlId::PRESET_CYCLE_DOWN },
@@ -278,8 +277,7 @@ juce::var UiBridge::buildSnapshot() const {
     root->setProperty ("previewNotes", state.getPreviewNotesOnEdit());
     root->setProperty ("followStep", state.getFollowStep());
     root->setProperty ("latch", processor.getAPVTS().getRawParameterValue (P::SCALE_LATCH)->load() > 0.5f);
-    root->setProperty ("bakeScale", state.getDestructiveScale());
-    root->setProperty ("bakeRange", state.getDestructiveRange());
+    root->setProperty ("bake", state.getBake());
 
     const auto& presets = processor.getPresetManager();
     juce::Array<juce::var> presetNames;
@@ -391,15 +389,12 @@ void UiBridge::handleAction (const juce::String& action, const juce::var& payloa
     }
     else if (action == "setRange") {
         state.setNoteRange (intOf (payload, "index"), intOf (payload, "min"), intOf (payload, "max", 127));
-        if (state.getDestructiveRange()) state.bakeAllExistingNotes();
     }
     else if (action == "addRange") {
         state.addNoteRange();
-        if (state.getDestructiveRange()) state.bakeAllExistingNotes();
     }
     else if (action == "removeRange") {
         state.removeNoteRange (intOf (payload, "index"));
-        if (state.getDestructiveRange()) state.bakeAllExistingNotes();
     }
     else if (action == "setProbPercent") {
         state.setProbabilityPercentage (juce::jlimit (0, 100, intOf (payload, "percent", 100)));
@@ -493,8 +488,11 @@ void UiBridge::setParam (const juce::String& id, const juce::var& value) {
     else if (id == "previewNotes") setFloatParam (P::PREF_PREVIEW_NOTES, flag);
     else if (id == "followStep")   setFloatParam (P::PREF_FOLLOW_STEP, flag);
     else if (id == "latch")      { setFloatParam (P::SCALE_LATCH, flag); if (! flag) processor.latchTurnedOff(); }
-    else if (id == "bakeScale")    setFloatParam (P::PREF_DESTRUCTIVE_SCALE, flag);
-    else if (id == "bakeRange")    setFloatParam (P::PREF_DESTRUCTIVE_RANGE, flag);
+    else if (id == "bake") {
+        // Turning Bake on commits every stored note; keep an undo point for that
+        if (flag > 0.5f && ! processor.getState().getBake()) pushUndo();
+        setFloatParam (P::PREF_BAKE, flag);
+    }
     else if (id == "rangeFollow")  setFloatParam (P::RANGE_FOLLOW, number);
 }
 

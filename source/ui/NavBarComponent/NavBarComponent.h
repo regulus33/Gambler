@@ -26,9 +26,11 @@ public:
           playPauseButton(Icons::createPlayIcon, Icons::createPauseIcon, false, false),
           stopButton(Icons::createStopIcon, Icons::createStopIcon, false, false),
           scaleLatchButton(processor),
-          bakeScaleButton(processor, Params::Keys::ID::PREF_DESTRUCTIVE_SCALE,
+          // Bake scale and Bake range are one setting now; this legacy editor keeps both
+          // buttons (and its snapshot layout), and both toggle Bake.
+          bakeScaleButton(processor, Params::Keys::ID::PREF_BAKE,
                           MidiControlId::DESTRUCTIVE_SCALE, Icons::createBakeScaleIcon),
-          bakeRangeButton(processor, Params::Keys::ID::PREF_DESTRUCTIVE_RANGE,
+          bakeRangeButton(processor, Params::Keys::ID::PREF_BAKE,
                           MidiControlId::DESTRUCTIVE_RANGE, Icons::createBakeRangeIcon),
           compactTopButton(Icons::createCompactTopIcon, Icons::createCompactTopIcon, true, true),
           compactBottomButton(Icons::createCompactViewIcon, Icons::createCompactViewIcon, true, true)

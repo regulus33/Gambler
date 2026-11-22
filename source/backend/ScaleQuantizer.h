@@ -10,8 +10,8 @@
 /**
  * ScaleQuantizer - A view over APVTS for scale/range state and note quantization.
  *
- * Reads scale notes, range window, and destructive mode settings from APVTS.
- * Provides quantization (on-the-fly for playback) and baking (destructive storage).
+ * Reads scale notes, ranges and the Bake setting from APVTS.
+ * Provides quantization (on-the-fly for playback) and baking (committing notes on write).
  *
  * A note is "allowed" when it is in the scale and inside at least one note range
  * (there can be up to ParamConstants::MAX_NOTE_RANGES of them). Quantizing moves a
@@ -25,7 +25,12 @@
  * over the whole chord the way an arpeggiator would. Editing while a chord is
  * held stores the inverse, so the note lands where it was put.
  * It affects playback, editing and random notes, never baked data, and it turns
- * off Bake range so a chord can't rewrite stored notes.
+ * Bake off while it is on: the chord is a live layer and must not rewrite stored notes.
+ *
+ * Bake (one setting for scale and ranges): notes are committed to the manual scale
+ * and ranges when they are written, and playback leaves them alone, so later scale or
+ * range changes don't move them. With Bake off, notes are stored raw and quantized
+ * as they play.
  *
  * Usage:
  *   ScaleQuantizer sq(apvts);
@@ -214,24 +219,20 @@ public:
     }
 
     // ========================================
-    // DESTRUCTIVE MODE
+    // BAKE
     // ========================================
 
-    bool destructiveScale() const {
-        return getBool(Params::Keys::ID::PREF_DESTRUCTIVE_SCALE);
+    /** The Bake setting, as the user set it. */
+    bool bakeEnabled() const {
+        return getBool(Params::Keys::ID::PREF_BAKE);
     }
 
-    void setDestructiveScale(bool enabled) {
-        setBool(Params::Keys::ID::PREF_DESTRUCTIVE_SCALE, enabled);
+    void setBakeEnabled(bool enabled) {
+        setBool(Params::Keys::ID::PREF_BAKE, enabled);
     }
 
-    bool destructiveRange() const {
-        return getBool(Params::Keys::ID::PREF_DESTRUCTIVE_RANGE);
-    }
-
-    void setDestructiveRange(bool enabled) {
-        setBool(Params::Keys::ID::PREF_DESTRUCTIVE_RANGE, enabled);
-    }
+    /** Whether Bake takes effect: never while Range Follows Chord is on. */
+    bool bakeActive() const { return bakeEnabled() && followMode() == Follow::Off; }
 
     // ========================================
     // QUANTIZATION
@@ -348,11 +349,11 @@ public:
         return f;
     }
 
-    /** What stored notes sound as. Constraints already baked into the data are skipped. */
-    Filter playbackFilter() const { return makeFilter(!destructiveScale(), !rangeIsBaked()); }
-
-    /** Bake range only takes effect while range follow is off. */
-    bool rangeIsBaked() const { return destructiveRange() && followMode() == Follow::Off; }
+    /** What stored notes sound as. Baked notes are already in the scale and ranges, so they play as stored. */
+    Filter playbackFilter() const {
+        const bool live = !bakeActive();
+        return makeFilter(live, live);
+    }
 
     /** Scale and ranges both applied, regardless of destructive mode (for editing gestures). */
     Filter editFilter() const { return makeFilter(true, true); }
@@ -365,7 +366,7 @@ public:
 
     /**
      * Quantize a note to the global scale and note ranges.
-     * Skips scale/range that was already baked (destructive mode).
+     * Baked notes play as stored (see playbackFilter).
      * Returns -1 if no note is allowed.
      */
     int quantize(int noteNumber) const {
@@ -373,17 +374,12 @@ public:
     }
 
     /**
-     * Bake destructive quantization into a note before storage.
-     * Returns the note unchanged if destructive mode is off.
+     * Commit a note to the manual scale and ranges before storing it (never the chord).
+     * Returns the note unchanged unless Bake is active.
      */
     int bake(int noteNumber) const {
-        if (noteNumber < 0) return noteNumber;
-
-        const bool bakeR = rangeIsBaked();
-        const bool bakeS = destructiveScale();
-        if (!bakeR && !bakeS) return noteNumber;
-
-        return makeFilter(bakeS, bakeR, false).nearest(noteNumber);
+        if (noteNumber < 0 || !bakeActive()) return noteNumber;
+        return makeFilter(true, true, false).nearest(noteNumber);
     }
 
 private:

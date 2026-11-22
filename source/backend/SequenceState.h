@@ -358,10 +358,8 @@ public:
         setFloatParam(Params::Keys::ID::PREF_NOTE_LENGTH, juce::jlimit(0.0f, 1.0f, length));
     }
 
-    bool getDestructiveScale() const { return scaleQ.destructiveScale(); }
-    void setDestructiveScale(bool enabled) { scaleQ.setDestructiveScale(enabled); }
-    bool getDestructiveRange() const { return scaleQ.destructiveRange(); }
-    void setDestructiveRange(bool enabled) { scaleQ.setDestructiveRange(enabled); }
+    bool getBake() const { return scaleQ.bakeEnabled(); }
+    void setBake(bool enabled) { scaleQ.setBakeEnabled(enabled); }
 
     // ========================================
     // NOTE COLOURS (delegated to InternalState)

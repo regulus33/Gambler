@@ -7,7 +7,7 @@
 //   state  full snapshot, pushed (coalesced) after anything changes:
 //     length, selectedStep, currentStep, transport ('stopped'|'playing'|'paused'), roll
 //     steps[64]   { count, cur, sel, notes[8] }  notes are quantized for display, -1 = rest
-//     scale[12]   bool per pitch class;  latch, bakeScale, bakeRange
+//     scale[12]   bool per pitch class;  latch, bake
 //     ranges[1..3] { min, max } MIDI notes; a note is allowed if it is inside any range
 //     rangeFollow 0 off | 1 span | 2 exact;  chord[] the MIDI chord in use (empty if none)
 //     allowed[]   every note editing and Roll can land on right now (melody grid rows)
@@ -34,7 +34,7 @@
 //   setProbPercent {percent}         probPaint {cell, on}  probReseed  probDivision
 //   playPause  stop
 //   setParam {id, value}             ids: bpm subdivision clockMode channel noteLength
-//                                         previewNotes followStep latch bakeScale bakeRange rangeFollow
+//                                         previewNotes followStep latch bake rangeFollow
 //   setColour {pc, colour}           resetColours
 //   savePreset {name}  loadPreset {name}  deletePreset {name}  cyclePreset {dir}
 //   learnToggle  learnSelect {id}  learnClear {id}

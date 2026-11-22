@@ -38,8 +38,7 @@
       scale: [1, 0, 0, 1, 0, 1, 0, 1, 0, 0, 1, 0].map(Boolean), // C minor pentatonic
       latch: true,
       ranges: [{ min: 48, max: 72 }], // up to MAX_RANGES; a note is allowed if it falls in any of them
-      bakeScale: false,
-      bakeRange: false,
+      bake: false,
       rangeFollow: 0,
       chord: [], // set by the test-only action midiChord: there is no MIDI input in a browser
       prob: Array(64).fill(true),
@@ -76,7 +75,8 @@
       if (c) return n >= c[0] && n <= c[c.length - 1];
       return s.ranges.some((r) => n >= r.min && n <= r.max);
     }
-    const rangeBaked = () => s.bakeRange && !s.rangeFollow;
+    // Bake commits notes to the manual scale and ranges; it does nothing while a chord sets the range.
+    const bakeActive = () => s.bake && !s.rangeFollow;
 
     // Closest note that passes `ok`, preferring the lower one on a tie.
     function nearest(n, ok) {
@@ -118,16 +118,17 @@
       if (chord()) n = project(n);
       const exact = exactChord();
       if (exact) return nearest(n, (m) => exact.includes(m));
-      if (!s.bakeScale && !anyScale()) return -1;
-      return nearest(n, (m) => (rangeBaked() || inRange(m)) && (s.bakeScale || inScale(m)));
+      if (bakeActive()) return n; // already committed to the scale and ranges
+      if (!anyScale()) return -1;
+      return nearest(n, (m) => inRange(m) && inScale(m));
     }
 
     // Baking never uses the chord: stored notes only change through the manual scale and ranges.
     function bake(n) {
-      if (n < 0 || (!rangeBaked() && !s.bakeScale)) return n;
-      if (s.bakeScale && !anyScale()) return -1;
+      if (n < 0 || !bakeActive()) return n;
+      if (!anyScale()) return -1;
       const manualRange = (m) => s.ranges.some((r) => m >= r.min && m <= r.max);
-      return nearest(n, (m) => (!rangeBaked() || manualRange(m)) && (!s.bakeScale || inScale(m)));
+      return nearest(n, (m) => manualRange(m) && inScale(m));
     }
 
     // Notes a gesture or Roll can land on right now.
@@ -455,12 +456,10 @@
 
       setScaleNote({ pc, on }) {
         s.scale[pc] = !!on;
-        if (s.bakeScale) bakeAll();
       },
       setRange({ index, min, max }) {
         if (!s.ranges[index]) return;
         s.ranges[index] = { min: clamp(Math.min(min, max), 0, 127), max: clamp(Math.max(min, max), 0, 127) };
-        if (s.bakeRange) bakeAll();
       },
       // New ranges start as the octave above the highest one, or below the lowest if there is no room.
       addRange() {
@@ -470,12 +469,10 @@
         if (top + 13 <= 127) s.ranges.push({ min: top + 2, max: top + 13 });
         else if (bottom - 13 >= 0) s.ranges.push({ min: bottom - 13, max: bottom - 2 });
         else s.ranges.push({ min: 60, max: 71 });
-        if (s.bakeRange) bakeAll();
       },
       removeRange({ index }) {
         if (s.ranges.length <= 1 || !s.ranges[index]) return;
         s.ranges.splice(index, 1);
-        if (s.bakeRange) bakeAll();
       },
 
       setProbPercent({ percent }) {
@@ -523,9 +520,12 @@
           case 'previewNotes': s.previewNotes = !!value; break;
           case 'followStep': s.followStep = !!value; break;
           case 'latch': s.latch = !!value; break;
-          case 'bakeScale': s.bakeScale = !!value; if (value) bakeAll(); break;
-          case 'bakeRange': s.bakeRange = !!value; if (value) bakeAll(); break;
-          case 'rangeFollow': s.rangeFollow = clamp(Math.round(value), 0, 2); break;
+          case 'bake':
+            if (value && !s.bake) pushUndo(); // turning Bake on commits every note; keep an undo point
+            s.bake = !!value;
+            bakeAll();
+            break;
+          case 'rangeFollow': s.rangeFollow = clamp(Math.round(value), 0, 2); bakeAll(); break;
           case 'sound': s.sound = !!value; break;
         }
       },

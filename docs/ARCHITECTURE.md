@@ -193,9 +193,16 @@ The global scale is a 12-bit chromatic mask stored in APVTS. Note ranges (1 to `
 `ScaleQuantizer` provides two operations:
 
 - `quantize(note)` — snap a raw note to the nearest enabled scale degree and clamp to range. Used during playback.
-- `bake(note)` — same snapping, but intended for storage. Used when destructive scale/range modes are enabled, or when random mode generates a note.
+- `bake(note)` — snap a note to the manual scale and ranges (never a held chord) before it is stored. A no-op unless Bake is active.
 
-The "destructive" preferences control whether edits permanently bake quantization into stored notes. When enabled, existing notes are re-baked via `Sequence::bakeAllExistingNotes()`.
+Gambler has two modes, set by the single **Bake** preference (`PREF_BAKE`; its ID is still `pref_destructive_scale` so saved sessions keep it):
+
+- **Bake on**: notes are committed to the scale and ranges when they are written, and play as stored. Later scale or range changes don't move existing notes, only new ones (sweeping the range while Roll is on "records" into it). Turning Bake on commits every stored note (`Sequence::bakeAllExistingNotes()`), and the web UI keeps an undo point for that.
+- **Bake off**: notes are stored raw and quantized as they play, so scale and range changes reshape the sequence live.
+
+Bake is only *active* (`ScaleQuantizer::bakeActive()`) while Range Follows Chord is off: the chord is a live layer and must never rewrite stored notes. Turning Range Follows Chord off with Bake on commits the notes, like turning Bake on. Bake scale and Bake range used to be separate settings; old state with Bake range on loads with Bake on (`apvtsStateFromXml` in `PluginProcessor.cpp`), and old MIDI mappings to either toggle Bake.
+
+**Chords and the scale.** With Latch off, or with Range Follows Chord on, a chord held on MIDI input replaces the scale with its pitch classes. The chord is temporary: once it is let go (releasing the keys with Latch off, or turning Latch off), the scale from before it comes back (`PluginProcessor::syncScaleToChord`). With Latch on and Range Follows Chord off, MIDI keys toggle scale notes instead; those are edits to the scale and stay.
 
 ### 4.3 Probability / Roll
 
@@ -206,7 +213,7 @@ Probability is not per-step probability in the traditional sense. It is driven b
 - The user sets a percentage of active cells. The pattern generator produces clustered "Eden growth" shapes.
 - `Sequence::tick()` maps the current tick counter to a pattern cell via `tickToUnderlyingIndex()` and checks `playProbability(probIdx)`.
 
-In **random mode** (Roll), the probability grid decides whether the step is a rest. If it plays, a new random note is generated from the range, baked, and optionally quantized live.
+In **random mode** (Roll), the probability grid decides whether the step is a rest. If it plays, a new random note is generated from the range, baked (if Bake is active), stored, and played through `quantize()`, exactly as every later pass plays it.
 
 `currentProbabilityPercentage` and the pattern are regenerated whenever the probability percentage or division level changes.
 
@@ -349,7 +356,7 @@ The clock mode is stored in APVTS (`CLOCK_MODE`) and mirrored in the `Clock` obj
 
 ### 7.10 Scale/range changes can invalidate stored notes
 
-If you disable scale degrees or shrink the range, stored notes may no longer quantize to anything. `ScaleQuantizer::quantize()` returns `-1` in that case, producing a rest. Destructive modes re-bake notes on demand, but non-destructive mode relies on live quantization.
+If you disable scale degrees or shrink the range, stored notes may no longer quantize to anything. `ScaleQuantizer::quantize()` returns `-1` in that case, producing a rest. With Bake on, existing notes keep playing as stored; with Bake off they are re-quantized live.
 
 ---
 

@@ -505,10 +505,11 @@ TEST_CASE ("Range follow Exact: only the held notes", "[bridge][follow]") {
     REQUIRE (f.shownNote (1) == 36);
 }
 
-TEST_CASE ("Range follow with Latch off: releasing the chord gives the manual range back", "[bridge][follow]") {
+TEST_CASE ("Range follow with Latch off: releasing the chord gives the manual range and scale back", "[bridge][follow]") {
     BridgeFixture f;
     setLatch (f, false);
     setFollow (f, 2);
+    f.setScale ({ 0, 2, 4, 5, 7, 9, 11 });
     holdChord (f, { 36, 52, 79 });
     releaseChord (f, { 36 });
     REQUIRE (ints (f.snapshot()["chord"]) == std::vector<int> { 36, 52, 79 });  // a release waits briefly
@@ -518,7 +519,7 @@ TEST_CASE ("Range follow with Latch off: releasing the chord gives the manual ra
     releaseChord (f, { 52, 79 });
     waitPastGrace (f);
     REQUIRE (f.snapshot()["chord"].size() == 0);
-    REQUIRE (scaleKeys (f).empty());
+    REQUIRE (scaleKeys (f) == std::set<int> { 0, 2, 4, 5, 7, 9, 11 });
 }
 
 TEST_CASE ("Range follow with Latch on: the last chord stays until a new one starts", "[bridge][follow]") {
@@ -580,11 +581,11 @@ TEST_CASE ("Stuck notes are cleared by All Notes Off and by Stop", "[bridge][fol
     REQUIRE_FALSE (static_cast<bool> (f.snapshot()["scale"][0]));
 }
 
-TEST_CASE ("Bake range is ignored while the range follows a chord", "[bridge][follow]") {
+TEST_CASE ("Bake is ignored while the range follows a chord", "[bridge][follow]") {
     BridgeFixture f;
     setLatch (f, false);
     f.state().setStepNote (0, 0, 60);
-    f.send ("setParam", payload ({ { "id", "bakeRange" }, { "value", true } }));
+    f.send ("setParam", payload ({ { "id", "bake" }, { "value", true } }));
     setFollow (f, 1);
 
     holdChord (f, { 36, 48 });
@@ -650,27 +651,208 @@ TEST_CASE ("With Latch on and range follow off, MIDI notes still toggle scale ke
     REQUIRE (scaleKeys (f) == std::set<int> { 4, 7 });  // C toggled on, then off again
 }
 
-TEST_CASE ("Turning Latch off lets go of keys left on while it was on", "[bridge][follow]") {
-    for (int mode : { 0, 2 }) {
+TEST_CASE ("Turning Latch off lets go of a latched chord and brings back the scale it replaced", "[bridge][follow][latch]") {
+    for (int mode : { 1, 2 }) {
         DYNAMIC_SECTION ("follow " << mode) {
             BridgeFixture f;
-            f.setScale ({});
+            f.setScale ({ 0, 2, 4, 5, 7, 9, 11 });  // C major
             setLatch (f, true);
             setFollow (f, mode);
-            holdChord (f, { 60, 64, 67 });
-            releaseChord (f, { 60, 64, 67 });
-            f.send ("setScaleNote", payload ({ { "pc", 2 }, { "on", true } }));
+            holdChord (f, { 62, 65, 69 });  // D minor, latched
+            releaseChord (f, { 62, 65, 69 });
             waitPastGrace (f);
-            REQUIRE_FALSE (scaleKeys (f).empty());
+            REQUIRE (scaleKeys (f) == std::set<int> { 2, 5, 9 });
 
-            holdChord (f, { 53 });            // a key still down when Latch goes off stays on
-            setLatch (f, false);
-            REQUIRE (scaleKeys (f) == std::set<int> { 5 });
-            REQUIRE (f.snapshot()["chord"].size() == (mode ? 1u : 0u));
-
-            releaseChord (f, { 53 });
-            waitPastGrace (f);
-            REQUIRE (scaleKeys (f).empty());
+            SECTION ("no keys down") {
+                setLatch (f, false);
+                REQUIRE (f.snapshot()["chord"].size() == 0);
+                REQUIRE (scaleKeys (f) == std::set<int> { 0, 2, 4, 5, 7, 9, 11 });
+            }
+            SECTION ("a key still down stays on until it is let go") {
+                holdChord (f, { 53 });
+                setLatch (f, false);
+                REQUIRE (scaleKeys (f) == std::set<int> { 5 });
+                releaseChord (f, { 53 });
+                waitPastGrace (f);
+                REQUIRE (scaleKeys (f) == std::set<int> { 0, 2, 4, 5, 7, 9, 11 });
+            }
         }
     }
+}
+
+TEST_CASE ("Turning Latch off keeps scale keys toggled from MIDI while it was on", "[bridge][latch]") {
+    BridgeFixture f;
+    f.setScale ({});
+    setLatch (f, true);  // Range Follows Chord off: MIDI keys toggle scale notes
+    holdChord (f, { 60, 64, 67 });
+    releaseChord (f, { 60, 64, 67 });
+    f.send ("setScaleNote", payload ({ { "pc", 2 }, { "on", true } }));
+    waitPastGrace (f);
+    REQUIRE (scaleKeys (f) == std::set<int> { 0, 2, 4, 7 });
+
+    setLatch (f, false);
+    waitPastGrace (f);
+    REQUIRE (scaleKeys (f) == std::set<int> { 0, 2, 4, 7 });
+}
+
+// ============================================================================
+// Bake and chords (feature survey, Nov 2026)
+//
+// Gambler has two modes. Bake on: notes are committed to the manual scale and
+// ranges when they are written, and later scale or range changes leave them
+// alone (a base sequence you "record", e.g. by sweeping the range while
+// rolling). Bake off: notes are stored raw and quantized as they play, for
+// live arp-style changes. A chord held on MIDI input is a live layer on top:
+// it never changes what is stored, so Bake does nothing while Range Follows
+// Chord is on.
+// ============================================================================
+
+namespace {
+    void setBake (BridgeFixture& f, bool on) {
+        f.send ("setParam", payload ({ { "id", "bake" }, { "value", on } }));
+    }
+
+    // Play one pass of the sequence with Roll on, then one with Roll off, and return
+    // the notes each pass played.
+    std::pair<std::vector<int>, std::vector<int>> rollThenReplay (BridgeFixture& f) {
+        auto& state = f.state();
+        const int length = state.getLength();
+        std::vector<int> rolled, replayed;
+
+        state.reset();
+        state.setIsRandom (true);
+        for (int i = 0; i < length; ++i) rolled.push_back (state.tick());
+        state.applyPendingNoteWrites();
+
+        state.setIsRandom (false);
+        state.reset();
+        for (int i = 0; i < length; ++i) replayed.push_back (state.tick());
+        return { rolled, replayed };
+    }
+}
+
+TEST_CASE ("Letting go of a chord with Latch off brings the scale back", "[bridge][follow][latch]") {
+    for (int mode : { 0, 1 }) {
+        DYNAMIC_SECTION ("follow " << mode) {
+            BridgeFixture f;
+            setLatch (f, false);
+            setFollow (f, mode);
+            f.setScale ({ 0, 2, 4, 5, 7, 9, 11 });  // C major
+
+            holdChord (f, { 62, 65, 69 });  // D minor
+            REQUIRE (scaleKeys (f) == std::set<int> { 2, 5, 9 });
+
+            holdChord (f, { 64 });  // a chord change while held keeps the original scale to go back to
+            releaseChord (f, { 62, 64, 65, 69 });
+            waitPastGrace (f);
+            REQUIRE (scaleKeys (f) == std::set<int> { 0, 2, 4, 5, 7, 9, 11 });
+        }
+    }
+}
+
+TEST_CASE ("Turning Latch off with nothing latched leaves the scale alone", "[bridge][latch]") {
+    BridgeFixture f;
+    f.setScale ({ 0, 4, 7 });
+    setLatch (f, true);
+    setLatch (f, false);
+    REQUIRE (scaleKeys (f) == std::set<int> { 0, 4, 7 });
+}
+
+TEST_CASE ("Rolled notes play the same on the first pass as on every later pass", "[bridge][roll][bake][follow]") {
+    for (bool bake : { false, true }) {
+        for (int mode : { 0, 1, 2 }) {
+            DYNAMIC_SECTION ("bake " << bake << ", follow " << mode) {
+                BridgeFixture f;
+                setLatch (f, true);
+                f.setScale ({ 0, 4, 7 });
+                f.send ("setRange", payload ({ { "index", 0 }, { "min", 48 }, { "max", 72 } }));
+                setBake (f, bake);
+                setFollow (f, mode);
+                if (mode != 0) {
+                    holdChord (f, { 50, 57, 65 });
+                    releaseChord (f, { 50, 57, 65 });  // latched
+                    waitPastGrace (f);
+                }
+
+                for (int attempt = 0; attempt < 10; ++attempt) {
+                    const auto [rolled, replayed] = rollThenReplay (f);
+                    REQUIRE (rolled == replayed);
+                }
+            }
+        }
+    }
+}
+
+TEST_CASE ("Bake commits notes when it is turned on, and the commit can be undone", "[bridge][bake][undo]") {
+    BridgeFixture f;
+    f.setScale ({ 0, 4, 7 });
+    f.state().setStepNote (0, 0, 61);
+    f.state().setStepNote (1, 0, 66);
+
+    setBake (f, true);
+    REQUIRE (f.state().getStepNote (0, 0) == 60);
+    REQUIRE (f.state().getStepNote (1, 0) == 67);
+    REQUIRE (static_cast<bool> (f.snapshot()["bake"]));
+
+    f.send ("undo");
+    REQUIRE (f.state().getStepNote (0, 0) == 61);
+    REQUIRE (f.state().getStepNote (1, 0) == 66);
+}
+
+TEST_CASE ("With Bake on, changing the scale or range leaves stored notes where they are", "[bridge][bake]") {
+    BridgeFixture f;
+    f.setScale ({ 0, 4, 7 });
+    f.state().setStepNote (0, 0, 64);
+    setBake (f, true);
+
+    f.setScale ({ 2, 5 });
+    f.send ("setRange", payload ({ { "index", 0 }, { "min", 70 }, { "max", 80 } }));
+    f.send ("addRange");
+    REQUIRE (f.state().getStepNote (0, 0) == 64);
+    REQUIRE (f.shownNote (0) == 64);  // and it still plays as baked
+
+    // New notes are committed to the new scale and range
+    f.send ("setNote", payload ({ { "step", 1 }, { "sub", 0 }, { "note", 60 }, { "undo", true } }));
+    const int written = f.state().getStepNote (1, 0);
+    REQUIRE (written >= 70);
+    REQUIRE ((written % 12 == 2 || written % 12 == 5));
+}
+
+TEST_CASE ("Turning Range Follows Chord off with Bake on commits the notes rolled while following", "[bridge][bake][follow]") {
+    BridgeFixture f;
+    setLatch (f, true);
+    f.setScale ({ 0, 4, 7 });
+    f.send ("setRange", payload ({ { "index", 0 }, { "min", 48 }, { "max", 72 } }));
+    setBake (f, true);
+    setFollow (f, 1);
+    holdChord (f, { 50, 65 });
+
+    // While following, Bake does nothing: rolled notes are stored raw
+    rollThenReplay (f);
+
+    setFollow (f, 0);
+    const auto scale = scaleKeys (f);  // the latched chord still sets the scale: D and F
+    REQUIRE (scale == std::set<int> { 2, 5 });
+    for (int i = 0; i < f.state().getLength(); ++i) {
+        const int note = f.state().getStepNote (i, 0);
+        if (note < 0) continue;
+        INFO ("step " << i << " note " << note);
+        REQUIRE (note >= 48);
+        REQUIRE (note <= 72);
+        REQUIRE (scale.count (note % 12) == 1);
+    }
+}
+
+TEST_CASE ("Old state with Bake range on loads with Bake on", "[bridge][bake][state]") {
+    BridgeFixture f;
+    auto xml = f.processor.getStateAsXml();
+    auto* params = xml->getChildByName (f.processor.getAPVTS().state.getType());
+    REQUIRE (params != nullptr);
+    auto* legacy = params->createNewChildElement ("PARAM");
+    legacy->setAttribute ("id", Params::Keys::ID::LEGACY_PREF_BAKE_RANGE);
+    legacy->setAttribute ("value", 1.0);
+
+    REQUIRE_FALSE (f.state().getBake());
+    f.processor.loadStateFromXml (*xml);
+    REQUIRE (f.state().getBake());
 }

@@ -201,9 +201,10 @@ public:
             }
 
             int unquantized = generateRandomNoteUnquantized();
-            int baked = scaleQ.bake(unquantized);
-            queueNoteWrite(idx, substepIdx, baked);
-            return scaleQ.destructiveScale() ? baked : scaleQ.quantize(unquantized);
+            int stored = scaleQ.bake(unquantized);
+            queueNoteWrite(idx, substepIdx, stored);
+            // Play the stored note the same way every later pass will (tickStep)
+            return scaleQ.quantize(stored);
         }
 
         return tickStep(idx);

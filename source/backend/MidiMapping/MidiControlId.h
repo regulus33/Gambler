@@ -75,9 +75,9 @@ enum class MidiControlId {
     // ========== SCALE CONTROLS ==========
     SCALE_LATCH,
 
-    // ========== DESTRUCTIVE TOGGLES ==========
-    DESTRUCTIVE_SCALE,
-    DESTRUCTIVE_RANGE,
+    // ========== BAKE ==========
+    DESTRUCTIVE_SCALE,  // the Bake toggle
+    DESTRUCTIVE_RANGE,  // was Bake range; kept so old mappings still load, and toggles Bake too
 
     // ========== FLAT ACTION BUTTONS (web UI: no shift layer) ==========
     // Appended after the original ids: mappings are saved by number, so the order above must not change.
@@ -159,8 +159,8 @@ inline std::string getMidiControlName(MidiControlId id) {
 
         case MidiControlId::SCALE_LATCH: return "Scale Latch";
 
-        case MidiControlId::DESTRUCTIVE_SCALE: return "Bake Scale";
-        case MidiControlId::DESTRUCTIVE_RANGE: return "Bake Range";
+        case MidiControlId::DESTRUCTIVE_SCALE: return "Bake";
+        case MidiControlId::DESTRUCTIVE_RANGE: return "Bake (old Bake Range mapping)";
 
         case MidiControlId::BUTTON_DUPLICATE: return "Duplicate";
         case MidiControlId::BUTTON_SHUFFLE:   return "Shuffle";

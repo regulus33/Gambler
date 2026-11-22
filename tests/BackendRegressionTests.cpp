@@ -159,28 +159,28 @@ SCENARIO("Corrupted preset data cannot produce a zero substep count",
 // registry), but handleMidiMapping had no case for them — a learned mapping
 // fell through to default: and silently did nothing.
 
-SCENARIO("MIDI mapped to the bake buttons toggles destructive modes",
+SCENARIO("MIDI mapped to Bake toggles it, including old Bake Range mappings",
          "[regression][midi-routing][destructive]") {
     GamblerTestInitialiser juceInit;
 
-    GIVEN("A CC mapped to the Bake Scale button") {
+    GIVEN("A CC mapped to Bake") {
         TestApp app;
         auto& state = app.state();
         app.mapMidiCC(MidiControlId::DESTRUCTIVE_SCALE, 21);
-        REQUIRE(state.getDestructiveScale() == false);
+        REQUIRE(state.getBake() == false);
 
         WHEN("The mapped CC arrives high") {
             app.sendMidiCC(21, 127);
 
-            THEN("Destructive scale turns on") {
-                REQUIRE(state.getDestructiveScale() == true);
+            THEN("Bake turns on") {
+                REQUIRE(state.getBake() == true);
             }
 
             AND_WHEN("The CC goes low (button released)") {
                 app.sendMidiCC(21, 0);
 
                 THEN("It stays on — press toggles, release is ignored") {
-                    REQUIRE(state.getDestructiveScale() == true);
+                    REQUIRE(state.getBake() == true);
                 }
             }
 
@@ -188,24 +188,24 @@ SCENARIO("MIDI mapped to the bake buttons toggles destructive modes",
                 app.sendMidiCC(21, 0);
                 app.sendMidiCC(21, 127);
 
-                THEN("Destructive scale toggles back off") {
-                    REQUIRE(state.getDestructiveScale() == false);
+                THEN("Bake toggles back off") {
+                    REQUIRE(state.getBake() == false);
                 }
             }
         }
     }
 
-    GIVEN("A note mapped to the Bake Range button") {
+    GIVEN("A note mapped to the old Bake Range button") {
         TestApp app;
         auto& state = app.state();
         app.mapMidiNote(MidiControlId::DESTRUCTIVE_RANGE, 40);
-        REQUIRE(state.getDestructiveRange() == false);
+        REQUIRE(state.getBake() == false);
 
         WHEN("The mapped note is pressed") {
             app.sendMidiNoteOn(40);
 
-            THEN("Destructive range turns on") {
-                REQUIRE(state.getDestructiveRange() == true);
+            THEN("Bake turns on") {
+                REQUIRE(state.getBake() == true);
             }
         }
     }
