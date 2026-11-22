@@ -29,6 +29,18 @@
   const ui = { page: 0, drag: null, lenPreview: null, playedPc: -1, range: 0, view: 'scale' };
   try { ui.view = localStorage.getItem('gambler.view') === 'melody' ? 'melody' : 'scale'; } catch (e) { /* storage unavailable */ }
 
+  // The side panel shows Chance or the sequence overview (Steps), one at a time.
+  ui.side = 'chance';
+  try { ui.side = localStorage.getItem('gambler.side') === 'steps' ? 'steps' : 'chance'; } catch (e) { /* storage unavailable */ }
+  function applyLayout() {
+    document.body.classList.toggle('side-chance', ui.side === 'chance');
+    document.body.classList.toggle('side-steps', ui.side === 'steps');
+    $$('#side-seg button').forEach((b) => b.classList.toggle('is-on', b.dataset.s === ui.side));
+  }
+  function remember(key, value) {
+    try { localStorage.setItem(key, value); } catch (e) { /* storage unavailable */ }
+  }
+
   // ================================================================ build
   $$('[data-icon]').forEach((node) => node.insertAdjacentHTML('afterbegin', icons[node.dataset.icon]));
 
@@ -247,6 +259,7 @@
     actionEls.duplicate.disabled = S.length >= 64;
 
     document.body.classList.toggle('view-melody', ui.view === 'melody');
+    applyLayout();
     $$('#view-seg button').forEach((b) => b.classList.toggle('is-on', b.dataset.v === ui.view));
     if (ui.view === 'melody') roll.draw(len);
 
@@ -254,28 +267,51 @@
     if (!$('#sheet').hidden) drawSettings();
   }
 
+  // The range strip shows all 128 MIDI notes as keys; note n fills [n/128, (n+1)/128) of the width.
+  const notePct = (n) => (n / 128) * 100 + '%';
+  (function buildRangeKeys() {
+    // A keyboard: white keys across the full height, black keys over the top 58%.
+    const pos = (n) => (n / 128) * 100 + '%';
+    const black = [];
+    const seams = [];
+    for (let n = 0; n < 128; n++) {
+      if ([1, 3, 6, 8, 10].includes(n % 12)) black.push('transparent ' + pos(n), '#262523 ' + pos(n), '#262523 ' + pos(n + 1), 'transparent ' + pos(n + 1));
+      if (n > 0 && (n % 12 === 0 || n % 12 === 5)) seams.push('transparent calc(' + pos(n) + ' - 1px)', '#3a3835 calc(' + pos(n) + ' - 1px)', '#3a3835 ' + pos(n), 'transparent ' + pos(n));
+    }
+    const track = $('#range-track');
+    track.style.backgroundImage = 'linear-gradient(90deg, ' + black.join(', ') + '), linear-gradient(90deg, ' + seams.join(', ') + ')';
+    track.style.backgroundSize = '100% 58%, 100% 100%';
+    track.style.backgroundRepeat = 'no-repeat';
+    const octaves = $('#range-octaves');
+    for (let n = 0; n < 128; n += 12) {
+      const label = el('span', 'range-octave', noteName(n));
+      label.style.left = notePct(n);
+      octaves.appendChild(label);
+    }
+  })();
+
   let rangeEls = [];
-  let chordMarks = []; // the held chord drawn over the range track
+  let chordMarks = []; // the held chord drawn over the range strip
   function drawRanges() {
     const track = $('#range-track');
     if (rangeEls.length !== S.ranges.length) {
-      track.innerHTML = '';
+      rangeEls.forEach((parts) => Object.values(parts).forEach((node) => node.remove()));
+      chordMarks.forEach((mark) => mark.remove());
       chordMarks = [];
       rangeEls = S.ranges.map(() => {
-        const parts = { fill: el('div', 'range-fill'), min: el('div', 'range-handle'), max: el('div', 'range-handle') };
+        const parts = { fill: el('div', 'range-fill', '<span></span>'), min: el('div', 'range-handle'), max: el('div', 'range-handle') };
         track.append(parts.fill, parts.min, parts.max);
         return parts;
       });
     }
     ui.range = clamp(ui.range, 0, S.ranges.length - 1);
     S.ranges.forEach((r, i) => {
-      const lo = (r.min / 127) * 100;
-      const hi = (r.max / 127) * 100;
       const parts = rangeEls[i];
-      parts.fill.style.left = lo + '%';
-      parts.fill.style.width = hi - lo + '%';
-      parts.min.style.left = lo + '%';
-      parts.max.style.left = hi + '%';
+      parts.fill.style.left = notePct(r.min);
+      parts.fill.style.width = ((r.max + 1 - r.min) / 128) * 100 + '%';
+      parts.min.style.left = 'calc(' + notePct(r.min) + ' + 7px)';
+      parts.max.style.left = 'calc(' + notePct(r.max + 1) + ' - 7px)';
+      parts.fill.firstChild.textContent = noteName(r.min) + '\u2013' + noteName(r.max);
       Object.values(parts).forEach((node) => node.classList.toggle('is-active', i === ui.range));
     });
     // a chord on MIDI input is setting the range: draw it over the manual ranges
@@ -285,13 +321,12 @@
     const marks = following ? (S.rangeFollow === 1 ? 1 : chord.length) : 0;
     while (chordMarks.length > marks) chordMarks.pop().remove();
     while (chordMarks.length < marks) chordMarks.push(track.appendChild(el('div')));
-    const pct = (n) => (n / 127) * 100 + '%';
     if (following && S.rangeFollow === 1) {
       chordMarks[0].className = 'range-chord';
-      chordMarks[0].style.left = pct(chord[0]);
-      chordMarks[0].style.width = ((chord[chord.length - 1] - chord[0]) / 127) * 100 + '%';
+      chordMarks[0].style.left = notePct(chord[0]);
+      chordMarks[0].style.width = ((chord[chord.length - 1] + 1 - chord[0]) / 128) * 100 + '%';
     } else {
-      chordMarks.forEach((mark, i) => { mark.className = 'range-tick'; mark.style.left = pct(chord[i]); mark.style.width = ''; });
+      chordMarks.forEach((mark, i) => { mark.className = 'range-tick'; mark.style.left = notePct(chord[i] + 0.5); mark.style.width = ''; });
     }
 
     const active = S.ranges[ui.range];
@@ -543,51 +578,115 @@
     wrap.addEventListener('pointercancel', (e) => release(e.pointerId));
   })();
 
-  // ---- note range: drag a handle, or drag the filled part to move the whole range
+  // ---- note range strip, built for fingers:
+  //   drag a range to move it, drag near its edge to resize that edge,
+  //   tap or drag on empty keys to jump the selected range there (keeping its width),
+  //   pinch with two fingers to widen or narrow the selected range around its middle.
   (function () {
     const range = $('#range');
     const track = $('#range-track');
+    const pointers = new Map(); // pointerId -> clientX
     let g = null;
-    const noteAt = (e) => {
-      const r = track.getBoundingClientRect();
-      return clamp(Math.round(((e.clientX - r.left) / r.width) * 127), 0, 127);
-    };
+    const rect = () => track.getBoundingClientRect();
+    const noteAtX = (x) => { const r = rect(); return ((x - r.left) / r.width) * 128; }; // fractional
+    const xOfNote = (n) => { const r = rect(); return r.left + (n / 128) * r.width; };
+    const edgeGrab = () => Math.max(16, rect().width / 128 * 1.5); // px from an edge that grabs it
+
+    function set(index, min, max) {
+      min = clamp(Math.round(min), 0, 127);
+      max = clamp(Math.round(max), 0, 127);
+      if (max < min) [min, max] = [max, min];
+      const r = S.ranges[index];
+      if (r && r.min === min && r.max === max) return;
+      send('setRange', { index, min, max });
+    }
+
+    function startPinch() {
+      const [a, b] = [...pointers.values()];
+      const r = S.ranges[ui.range];
+      g = { mode: 'pinch', index: ui.range, dist: Math.max(8, Math.abs(a - b)), mid: noteAtX((a + b) / 2),
+            centre: (r.min + r.max + 1) / 2, width: r.max + 1 - r.min };
+    }
+
     range.addEventListener('pointerdown', (e) => {
       range.setPointerCapture(e.pointerId);
-      const n = noteAt(e);
-      const rect = track.getBoundingClientRect();
-      const px = (note) => rect.left + (note / 127) * rect.width;
-      // nearest handle across all ranges; the selected range wins ties
+      pointers.set(e.pointerId, e.clientX);
+      range.classList.add('is-dragging');
+      if (pointers.size === 2) { startPinch(); return; }
+      if (pointers.size > 2) return;
+
+      const n = noteAtX(e.clientX);
+      // an edge within reach (the selected range wins ties), else a range under the finger
       let best = null;
-      S.ranges.forEach((r, index) => ['min', 'max'].forEach((mode) => {
-        const dist = Math.abs(e.clientX - px(r[mode])) - (index === ui.range ? 0.5 : 0);
+      S.ranges.forEach((r, index) => [['min', r.min], ['max', r.max + 1]].forEach(([mode, edge]) => {
+        const dist = Math.abs(e.clientX - xOfNote(edge)) - (index === ui.range ? 0.5 : 0);
         if (!best || dist < best.dist) best = { index, mode, dist };
       }));
-      const inside = S.ranges.findIndex((r, i) => n > r.min && n < r.max && (i === ui.range || !(n > S.ranges[ui.range].min && n < S.ranges[ui.range].max)));
-      const index = best.dist <= 12 || inside < 0 ? best.index : inside;
-      const mode = best.dist <= 12 || inside < 0 ? best.mode : 'move';
-      ui.range = index;
-      g = { index, mode, from: n, min: S.ranges[index].min, max: S.ranges[index].max };
-      if (mode !== 'move') drag(e);
+      const under = (i) => n >= S.ranges[i].min && n < S.ranges[i].max + 1;
+      const inside = under(ui.range) ? ui.range : S.ranges.findIndex((r, i) => under(i));
+      const r0 = S.ranges[ui.range];
+      if (best.dist <= edgeGrab()) {
+        ui.range = best.index;
+        g = { mode: best.mode, index: best.index };
+      } else if (inside >= 0) {
+        ui.range = inside;
+        const r = S.ranges[inside];
+        g = { mode: 'move', index: inside, from: n, min: r.min, max: r.max };
+      } else {
+        // jump: centre the selected range on the finger, then keep dragging it
+        const width = r0.max - r0.min;
+        const min = clamp(Math.round(n - width / 2), 0, 127 - width);
+        set(ui.range, min, min + width);
+        g = { mode: 'move', index: ui.range, from: n, min, max: min + width };
+      }
       render();
     });
-    function drag(e) {
-      if (!g) return;
-      const n = noteAt(e);
+
+    range.addEventListener('pointermove', (e) => {
+      if (!pointers.has(e.pointerId)) return;
+      pointers.set(e.pointerId, e.clientX);
+      if (!g || !S.ranges[g.index]) return;
       const r = S.ranges[g.index];
-      if (!r) return;
-      if (g.mode === 'min') send('setRange', { index: g.index, min: Math.min(n, r.max), max: r.max });
-      else if (g.mode === 'max') send('setRange', { index: g.index, min: r.min, max: Math.max(n, r.min) });
-      else {
-        const shift = clamp(n - g.from, -g.min, 127 - g.max);
-        send('setRange', { index: g.index, min: g.min + shift, max: g.max + shift });
+      if (g.mode === 'pinch') {
+        if (pointers.size < 2) return;
+        const [a, b] = [...pointers.values()];
+        const width = clamp(g.width * (Math.max(8, Math.abs(a - b)) / g.dist), 1, 128);
+        const centre = g.centre + (noteAtX((a + b) / 2) - g.mid);
+        let min = Math.round(centre - width / 2);
+        min = clamp(min, 0, 128 - Math.round(width));
+        set(g.index, min, min + Math.round(width) - 1);
+        return;
       }
-    }
-    range.addEventListener('pointermove', drag);
-    const end = () => { g = null; };
+      const n = noteAtX(e.clientX);
+      if (g.mode === 'min') set(g.index, Math.min(Math.floor(n + 0.5), r.max), r.max);
+      else if (g.mode === 'max') set(g.index, r.min, Math.max(Math.ceil(n - 0.5) - 1, r.min));
+      else {
+        const shift = clamp(Math.round(n - g.from), -g.min, 127 - g.max);
+        set(g.index, g.min + shift, g.max + shift);
+      }
+    });
+
+    const end = (e) => {
+      pointers.delete(e.pointerId);
+      if (pointers.size === 1 && g && g.mode === 'pinch') {
+        // one finger left after a pinch: carry on moving with it
+        const x = [...pointers.values()][0];
+        const r = S.ranges[g.index];
+        g = { mode: 'move', index: g.index, from: noteAtX(x), min: r.min, max: r.max };
+      } else if (pointers.size === 0) {
+        g = null;
+        range.classList.remove('is-dragging');
+      }
+    };
     range.addEventListener('pointerup', end);
     range.addEventListener('pointercancel', end);
   })();
+
+  $$('#side-seg button').forEach((b) => b.addEventListener('click', () => {
+    ui.side = b.dataset.s;
+    remember('gambler.side', ui.side);
+    render();
+  }));
 
   $('#range-add').addEventListener('click', () => { ui.range = S.ranges.length; send('addRange'); });
   $('#range-remove').addEventListener('click', () => send('removeRange', { index: ui.range }));

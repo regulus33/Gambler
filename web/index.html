@@ -41,19 +41,10 @@
         <svg id="keys" class="keys" preserveAspectRatio="none" role="group" aria-label="Scale keys"></svg>
         <div id="key-labels" class="key-labels"></div>
       </div>
-      <div class="scale-tools">
-        <button id="latch" class="chip" data-learn="latch" title="On: tap keys to toggle them. Off: a key is in the scale only while held.">Latch</button>
-        <button id="bake" class="chip" data-learn="bake" title="On: notes are written into the scale and range, and stay put when you change them. Off: the scale and range apply as notes play. Does nothing while a chord sets the range.">Bake</button>
-        <div id="range" class="range" data-learn="range" role="group" aria-label="Note ranges">
-          <div id="range-track" class="range-track"></div>
-        </div>
-        <span id="range-label" class="range-label">C3&#8211;C5</span>
-        <button id="range-remove" class="icon-btn small" data-icon="close" aria-label="Remove the selected note range" hidden></button>
-        <button id="range-add" class="icon-btn small" data-icon="plus" aria-label="Add a note range"></button>
-        <button id="follow" class="chip" data-learn="follow" title="Let a chord played on MIDI input set the range. Span: from its lowest to its highest note. Exact: only the notes you hold.">Chord off</button>
-      </div>
     </div>
 
+    <div class="side">
+    <div id="side-seg" class="seg side-seg" role="group" aria-label="Side panel"><button data-s="chance">Chance</button><button data-s="steps">Steps</button></div>
     <div class="prob-panel">
       <div class="panel-head"><span class="label">Chance</span><b id="prob-val">100%</b></div>
       <div class="prob-box"><div id="prob-grid" class="prob-grid" data-learn="probability" aria-label="Chance pattern. Drag to paint cells"></div></div>
@@ -66,6 +57,23 @@
 
     <div class="grid-panel">
       <div id="seq-grid" class="seq-grid" aria-label="Sequence overview. Tap a row to page, drag to set length"><div class="page-frame"></div></div>
+    </div>
+    </div>
+  </section>
+
+  <section class="range-row">
+    <div class="range-side">
+      <button id="latch" class="chip" data-learn="latch" title="On: tap keys to toggle them. Off: a key is in the scale only while held.">Latch</button>
+      <button id="bake" class="chip" data-learn="bake" title="On: notes are written into the scale and range, and stay put when you change them. Off: the scale and range apply as notes play. Does nothing while a chord sets the range.">Bake</button>
+    </div>
+    <div id="range" class="range" data-learn="range" role="group" aria-label="Note ranges. Drag a range to move it, drag its edges or pinch to resize, tap elsewhere to jump it there">
+      <div id="range-track" class="range-track"><div id="range-octaves" class="range-octaves"></div></div>
+    </div>
+    <div class="range-side">
+      <span id="range-label" class="range-label">C3&#8211;C5</span>
+      <button id="range-remove" class="icon-btn small" data-icon="close" aria-label="Remove the selected note range" hidden></button>
+      <button id="range-add" class="icon-btn small" data-icon="plus" aria-label="Add a note range"></button>
+      <button id="follow" class="chip" data-learn="follow" title="Let a chord played on MIDI input set the range. Span: from its lowest to its highest note. Exact: only the notes you hold.">Chord off</button>
     </div>
   </section>
 
