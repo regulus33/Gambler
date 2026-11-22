@@ -24,7 +24,7 @@ Gambler makes no sound of its own: it plays your synths. Load it as a MIDI plugi
 - **Up to 64 steps**, each holding up to **8 notes** that cycle every time the step comes round
 - **Chance grid**: an 8×8 pattern decides how likely each step is to play
 - **Roll**: hold it and every step plays a fresh random note from your range
-- **Scale lock**: choose any of the 12 notes and up to three note ranges; everything is quantized live
+- **Scale lock**: choose any of the 12 notes and up to three note ranges, set on a full keyboard you can drag, pinch and tap; every note stays in key
 - **Chord input**: play a chord on MIDI input and it becomes the note range
 - **Melody view**: see and edit the whole line on a piano roll
 - **Clock**: internal, host sync or external MIDI clock
@@ -32,18 +32,17 @@ Gambler makes no sound of its own: it plays your synths. Load it as a MIDI plugi
 
 ## Using Gambler
 
-![The main screen with its eight areas numbered](docs/images/tour.png)
+![The main screen with its seven areas numbered](docs/images/tour.png)
 
 | | Area | What it does |
 |---|---|---|
 | **1** | **Top bar** | Presets (‹ › to step through, tap the name to save or load). **Scale / Melody** switches the upper half. Drag the tempo up or down; **1/16** sets the step size. Play/pause, stop, and **⋯** for *Export MIDI file*, *MIDI learn*, *Settings* and *Report a bug*. |
 | **2** | **Scale keys** | The notes Gambler is allowed to play. With **Latch** on, tap a key to add or remove it; with Latch off, a key is only in the scale while you hold it. |
 | **3** | **Range strip** | A keyboard of every MIDI note with the note range on it. Drag the range to move it, drag an edge to resize it, pinch to widen or narrow it, or tap anywhere to jump it there; **+** adds up to three ranges. **Chord off / Span / Exact** lets a chord on MIDI input set the range. **Bake** writes the scale and range into the notes as they are made, so later changes leave them alone; with Bake off, the scale and range apply as notes play. |
-| **4** | **Chance** | (the **Chance / Steps** switch shows this or the overview) How likely each step is to fire. Drag across the dots to paint them on or off, use the slider to set the overall chance, the dice to scatter a new pattern, and **8×8** to change the pattern size. |
-| **5** | **Overview** | All 64 steps at a glance. Tap a row to jump to that page, drag to set the sequence length, double-tap to move the playhead. |
-| **6** | **Cycle** | The notes inside the selected step. Each pass of the sequence plays the next one. **+** adds a note (up to 8), ✕ removes one. **LEN** sets the sequence length. |
-| **7** | **Steps** | The 8 steps on the current page. Tap to select, drag up or down to change the note, swipe sideways to change page. |
-| **8** | **Actions** | **Roll** (hold) plays random notes. **Nudge** rotates the whole sequence one step left or right, **Duplicate** doubles the sequence by copying it onto the end, **Shuffle** mixes the order of the steps, **Random** re-rolls one step or all of them, **Clear** empties the step or page, **Undo** takes it back. |
+| **4** | **Chance / Steps** | The switch on top shows one of two panels. **Chance**: how likely each step is to fire. Drag across the dots to paint them on or off, use the slider to set the overall chance, the dice to scatter a new pattern, and **8×8** to change the pattern size. **Steps**: all 64 steps at a glance. Tap a row to jump to that page, drag to set the sequence length, double-tap to move the playhead. |
+| **5** | **Cycle** | The notes inside the selected step. Each pass of the sequence plays the next one. **+** adds a note (up to 8), ✕ removes one. **LEN** sets the sequence length. |
+| **6** | **Steps** | The 8 steps on the current page. Tap to select, drag up or down to change the note, swipe sideways to change page. |
+| **7** | **Actions** | **Roll** (hold) plays random notes. **Nudge** rotates the whole sequence one step left or right, **Duplicate** doubles the sequence by copying it onto the end, **Shuffle** mixes the order of the steps, **Random** re-rolls one step or all of them, **Clear** empties the step or page, **Undo** takes it back. |
 
 The **Melody view** shows the same sequence as a piano roll. Drag a note to change it, drag across steps to draw, or drag the note names to scroll.
 

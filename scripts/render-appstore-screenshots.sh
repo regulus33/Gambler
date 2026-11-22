@@ -5,8 +5,8 @@
 # The app captures inside them are iPad mini landscape shots in packaging/appstore/source/:
 #   mini-scale.png   (Scale view)    mini-melody.png   (Melody view)
 # Retake them from the iPad mini simulator (rotated to landscape) with:
-#   xcrun simctl io booted screenshot /tmp/shot.png && sips -r 270 /tmp/shot.png --out packaging/appstore/source/mini-scale.png
-# (simctl saves in the device's native portrait orientation, hence the rotation.)
+#   xcrun simctl io booted screenshot /tmp/shot.png && sips -r 90 /tmp/shot.png --out packaging/appstore/source/mini-scale.png
+# (simctl saves in the device's native portrait orientation, so rotate with -r 90 or -r 270, whichever comes out upright.)
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
