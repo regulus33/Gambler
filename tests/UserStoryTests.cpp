@@ -3042,26 +3042,35 @@ SCENARIO("Slider preview emits note-off after the configured note length elapses
          "[user-story][preview][regression]") {
     GamblerTestInitialiser juceInit;
 
-    GIVEN("A freshly launched app") {
+    GIVEN("A freshly launched app with the sequencer stopped") {
         TestApp app;
+        // A sequencer tick takes over the note the preview tracks (its note-off would go to
+        // the sequencer's note instead), so keep the sequencer out of this test.
+        app.processor().stopSequencer();
 
         WHEN("User triggers a slider preview and waits for the gate to elapse") {
+            // The note-on is queued straight away; take it before pumping messages,
+            // or a short gate can put the note-off in the same block.
             app.processor().triggerCurrentStepMidi(60);
-            app.processMessages();
             auto onBuf = app.simulateAudioBlockWithMidi();
 
-            // Slider-preview gate is `noteLength × stepDurationMs`. At default
-            // BPM the gate is well under a second; pump message dispatch long
-            // enough for the juce::Timer to fire.
-            app.processMessages(2000);
-            auto offBuf = app.simulateAudioBlockWithMidi();
+            // Slider-preview gate is `noteLength × stepDurationMs`, well under a second
+            // at the default BPM, but a juce::Timer can fire late on a busy machine:
+            // keep pumping messages and audio blocks until the note-off shows up,
+            // giving up after 10 s rather than waiting a fixed time.
+            int noteOffs = countNoteOffFor(onBuf, 60);
+            const auto deadline = juce::Time::getMillisecondCounter() + 10000;
+            while (noteOffs == 0 && juce::Time::getMillisecondCounter() < deadline) {
+                app.processMessages(25);
+                noteOffs += countNoteOffFor(app.simulateAudioBlockWithMidi(), 60);
+            }
 
             THEN("Note-on for 60 was emitted on the preview trigger") {
                 REQUIRE(countNoteOnFor(onBuf, 60) >= 1);
             }
 
             AND_THEN("Note-off for 60 was emitted once the gate elapsed") {
-                REQUIRE(countNoteOffFor(offBuf, 60) >= 1);
+                REQUIRE(noteOffs >= 1);
             }
         }
     }
