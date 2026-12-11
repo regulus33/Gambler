@@ -53,6 +53,15 @@ set(CMAKE_MSVC_DEBUG_INFORMATION_FORMAT Embedded CACHE STRING "" FORCE)
 # For simplicity, the name of the CMake project is also the name of the target
 project(${PROJECT_NAME} VERSION ${CURRENT_VERSION})
 
+# iOS release archives keep their debug symbols in separate dSYM files, which the App Store upload
+# sends along so crash reports show function names. The shipped binary is still stripped.
+if (CMAKE_SYSTEM_NAME STREQUAL "iOS")
+    foreach (lang C CXX OBJC OBJCXX)
+        string (APPEND CMAKE_${lang}_FLAGS_RELEASE " -g")
+    endforeach ()
+    set (CMAKE_XCODE_ATTRIBUTE_DEBUG_INFORMATION_FORMAT "dwarf-with-dsym")
+endif ()
+
 # The build number (CFBundleVersion). The marketing version comes from the VERSION file;
 # App Store Connect needs a higher build number for every upload, so CI passes one in.
 set(GAMBLER_BUILD_NUMBER "" CACHE STRING "Build number (CFBundleVersion); empty = the VERSION file")

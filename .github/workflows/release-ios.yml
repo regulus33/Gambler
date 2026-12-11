@@ -156,6 +156,21 @@ jobs:
           grep -E "error:|warning: .*(sign|profile)|ARCHIVE (SUCCEEDED|FAILED)" "$RUNNER_TEMP/archive.log" || true
           [ "$status" -eq 0 ] || { tail -60 "$RUNNER_TEMP/archive.log"; exit "$status"; }
 
+      - name: Add the dSYMs to the archive
+        # The CMake-generated project writes dSYMs next to its artefacts, where `xcodebuild archive`
+        # doesn't collect them. The upload sends them along so App Store crash reports are readable.
+        run: |
+          set -euo pipefail
+          mkdir -p "$ARCHIVE/dSYMs"
+          find "$BUILD_DIR/Gambler2_artefacts/Release" -maxdepth 2 -name '*.dSYM' -exec cp -R {} "$ARCHIVE/dSYMs/" \;
+          app=$(ls -d "$ARCHIVE"/Products/Applications/*.app)
+          for binary in "$app/Gambler" "$app"/PlugIns/*.appex/Gambler; do
+            uuid=$(dwarfdump --uuid "$binary" | awk '{print $2}')
+            dwarfdump --uuid "$ARCHIVE"/dSYMs/*.dSYM | grep -q "$uuid" \
+              || { echo "::error::No dSYM in the archive matches $binary ($uuid)"; exit 1; }
+          done
+          ls "$ARCHIVE/dSYMs"
+
       - name: Check the archive
         run: |
           set -euo pipefail
