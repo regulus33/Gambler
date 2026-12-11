@@ -122,8 +122,9 @@ juce_add_plugin("${PROJECT_NAME}"
     BUILD_VERSION "${GAMBLER_BUILD_VERSION}"
 
     # iOS-specific configuration
-    # iPad-only for now (2 = iPad, "1,2" = iPhone + iPad): the web UI doesn't fit iPhone screens yet
-    TARGETED_DEVICE_FAMILY "2"
+    # iPad-only for release (GAMBLER_DEVICE_FAMILY "2", set in cmake/PamplejuceIOS.cmake): the web UI
+    # doesn't fit iPhone screens yet. ./build-ios.sh -p makes a local iPhone + iPad build ("1,2").
+    TARGETED_DEVICE_FAMILY "${GAMBLER_DEVICE_FAMILY}"
 
     # Screen orientations - support all orientations for flexibility
     IPHONE_SCREEN_ORIENTATIONS UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight

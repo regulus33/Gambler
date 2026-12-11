@@ -12,7 +12,7 @@ cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug
 cmake --build build --target Gambler2_Standalone         # also Gambler2_AU / _VST3 / _CLAP
 cmake --build build --target Tests && ./build/Tests      # Catch2; all tests must pass
 ./build/Tests "[visual]"                                 # visual snapshot tests (legacy JUCE editor)
-./build-ios.sh -s | -d [-r] [-c]                         # iPad simulator / device build → build-ios/Gambler2.xcodeproj
+./build-ios.sh -s | -d [-r] [-c] [-p]                    # iPad simulator / device build → build-ios/Gambler2.xcodeproj (-p: also iPhone, local only)
 ./scripts/pluginval.sh                                   # plugin validation of the VST3
 open web/index.html                                      # UI in a browser against the mock engine
 ```
@@ -40,6 +40,6 @@ Targets are named `Gambler2_*` (`PROJECT_NAME` is `Gambler2`); the built product
 - **Releases** go through `.github/workflows/release-ios.yml` (tag `vX.Y.Z` matching `VERSION` → build, sign, upload to App Store Connect on a `macos-26` runner; Xcode 26+ is required for uploads). Setup and renewal: `docs/RELEASING.md`. Never print, log or commit signing material; secrets live in the `app-store` environment.
 - **Never change** `BUNDLE_ID`, `PRODUCT_NAME`, `PLUGIN_MANUFACTURER_CODE` (`Tngd`) or `PLUGIN_CODE` (`Gmbl`) in `CMakeLists.txt` after release: they identify the app on the App Store and the plugin in users' saved host sessions.
 - **iOS Info.plist keys**: `PLIST_TO_MERGE` takes XML text, so `CMakeLists.txt` reads `packaging/Info-iOS.plist`. Permission texts and other keys JUCE manages go through `juce_add_plugin` options instead.
-- **iOS** is iPad-only for now (`TARGETED_DEVICE_FAMILY "2"` in `CMakeLists.txt`); the web UI doesn't fit iPhone yet. Simulator screenshots from `xcrun simctl io` come out in portrait orientation; rotate them with `sips -r 270`.
+- **iOS** releases are iPad-only (`GAMBLER_DEVICE_FAMILY` defaults to `"2"`, set in `cmake/PamplejuceIOS.cmake`). `./build-ios.sh -p` makes a local iPhone + iPad build for testing the phone layout; don't ship it until the iPhone UI is signed off. Simulator screenshots from `xcrun simctl io` come out in portrait orientation; rotate them with `sips -r 270`.
 - **Pushing to `main`** runs `scripts/git-hooks/pre-push` (enabled with `git config core.hooksPath scripts/git-hooks`): it refuses signing files, keys and tokens, then builds and runs the tests (~2 min). The working copy must match the commit being pushed. Don't bypass it with `--no-verify` unless the user asks. GitHub rulesets block force pushes and deleting `main` or `v*` tags.
 - **Commits**: one-line, plain-English summary of the behaviour change (e.g. "Make chords on MIDI input change cleanly, with or without Latch"). No AI attribution or co-author trailers (`.claude/settings.json` turns them off).

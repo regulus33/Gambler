@@ -1,6 +1,9 @@
 # iOS-specific configuration for JUCE projects
 # This file handles iOS deployment target, architectures, and build settings
 
+# Targeted device family, also read by juce_add_plugin in CMakeLists.txt (so it's defined on every platform)
+set(GAMBLER_DEVICE_FAMILY "2" CACHE STRING "Targeted device family: 2 = iPad only, 1,2 = iPhone and iPad")
+
 # Set iOS deployment target
 # iOS 15.0 is the oldest target current Xcode (27.x) still accepts
 if (CMAKE_SYSTEM_NAME STREQUAL "iOS")
@@ -35,9 +38,10 @@ if (CMAKE_SYSTEM_NAME STREQUAL "iOS")
     # Allow Xcode to automatically manage signing
     set(CMAKE_XCODE_ATTRIBUTE_CODE_SIGN_STYLE "Automatic" CACHE STRING "Code signing style")
     
-    # Set targeted device family (1 = iPhone, 2 = iPad, 1,2 = Universal)
-    # iPad-only for now: the web UI does not fit iPhone screens yet
-    set(CMAKE_XCODE_ATTRIBUTE_TARGETED_DEVICE_FAMILY "2" CACHE STRING "Targeted device family")
+    # Targeted device family (1 = iPhone, 2 = iPad, "1,2" = both).
+    # iPad-only for release: the web UI does not fit iPhone screens yet.
+    # Local iPhone test builds: ./build-ios.sh -p (sets GAMBLER_DEVICE_FAMILY=1,2).
+    set(CMAKE_XCODE_ATTRIBUTE_TARGETED_DEVICE_FAMILY "${GAMBLER_DEVICE_FAMILY}")
     
     # Skip install for iOS builds (we'll use Xcode's archive instead)
     set(CMAKE_SKIP_INSTALL_ALL_DEPENDENCY TRUE)

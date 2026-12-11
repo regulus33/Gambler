@@ -41,8 +41,13 @@ WebEditor::WebEditor (PluginProcessor& p)
     webView.goToURL (juce::WebBrowserComponent::getResourceProviderRoot());
 
     // The layout is fluid: no fixed aspect ratio. On iOS the host decides the size.
+    // The minimum only applies to desktop windows: on iOS it would make the view wider
+    // than an iPhone in portrait (390pt) or a narrow iPad split view.
     setResizable (true, ! PlatformUtils::isIOS());
-    setResizeLimits (480, 220, 4096, 4096);
+    if (PlatformUtils::isIOS())
+        setResizeLimits (1, 1, 8192, 8192);
+    else
+        setResizeLimits (480, 220, 4096, 4096);
     setSize (defaultWidth, defaultHeight);
 }
 

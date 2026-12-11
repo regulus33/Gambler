@@ -18,6 +18,7 @@ CMAKE_EXECUTABLE="${CMAKE:-$(command -v cmake || echo /Applications/CLion.app/Co
 BUILD_TYPE="Debug"
 DEVICE_TYPE="device"  # simulator or device
 CLEAN_BUILD=false
+DEVICE_FAMILY="2"     # iPad only; -p adds iPhone for local testing
 
 print_usage() {
     echo "Usage: $0 [OPTIONS]"
@@ -27,6 +28,7 @@ print_usage() {
     echo "  -d, --device           Build for device (default)"
     echo "  -s, --simulator        Build for the iOS Simulator"
     echo "  -c, --clean            Clean build directory before building"
+    echo "  -p, --iphone           Also allow iPhone (local testing; release builds stay iPad-only)"
     echo "  -h, --help             Show this help message"
     echo ""
     echo "Examples:"
@@ -54,6 +56,10 @@ while [[ $# -gt 0 ]]; do
             CLEAN_BUILD=true
             shift
             ;;
+        -p|--iphone)
+            DEVICE_FAMILY="1,2"
+            shift
+            ;;
         -h|--help)
             print_usage
             exit 0
@@ -69,6 +75,7 @@ done
 echo -e "${GREEN}=== Gambler iOS Build ===${NC}"
 echo "Build Type: $BUILD_TYPE"
 echo "Device Type: $DEVICE_TYPE"
+echo "Device Family: $DEVICE_FAMILY (1 = iPhone, 2 = iPad)"
 echo ""
 
 # Clean if requested
@@ -94,6 +101,7 @@ echo -e "${GREEN}Step 1: Configuring CMake for iOS...${NC}"
     -DCMAKE_SYSTEM_NAME=iOS \
     -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0 \
     -DCMAKE_OSX_SYSROOT=$SDK \
+    -DGAMBLER_DEVICE_FAMILY="$DEVICE_FAMILY" \
     -DCMAKE_BUILD_TYPE="$BUILD_TYPE"
 
 echo ""
