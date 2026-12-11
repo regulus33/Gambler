@@ -75,6 +75,18 @@ public:
     }
 
     // ========================================
+    // CHANCE (0-100, rolled each time the step comes round)
+    // ========================================
+
+    int chance() const {
+        return state.getStepChance(index);
+    }
+
+    void setChance(int percent) {
+        state.setStepChance(index, percent);
+    }
+
+    // ========================================
     // SUBSTEP ADVANCEMENT
     // ========================================
 
@@ -147,11 +159,13 @@ public:
     // BULK NOTE OPERATIONS
     // ========================================
 
+    /** Copy notes, cycle length and chance: everything that moves with a step. */
     void copyNotesFrom(const Step& other) {
         for (int s = 0; s < ParamConstants::MAX_SUBSTEPS; s++) {
             setNote(s, other.note(s));
         }
         setSubstepCount(other.substepCount());
+        setChance(other.chance());
     }
 
 private:

@@ -165,7 +165,29 @@ void InternalState::setViewWindowStart(int start) {
 }
 
 // ========================================
-// PLAY PROBABILITY
+// CHANCE
+// ========================================
+
+int InternalState::getStepChance(int stepIndex) const {
+    if (stepIndex < 0 || stepIndex >= ParamConstants::MAX_STEPS) return 100;
+    return juce::jlimit(0, 100, static_cast<int>(tree.getProperty(IDs::stepChance(stepIndex), 100)));
+}
+
+void InternalState::setStepChance(int stepIndex, int chance) {
+    if (stepIndex < 0 || stepIndex >= ParamConstants::MAX_STEPS) return;
+    tree.setProperty(IDs::stepChance(stepIndex), juce::jlimit(0, 100, chance), nullptr);
+}
+
+int InternalState::getRollPercent() const {
+    return juce::jlimit(0, 100, static_cast<int>(tree.getProperty(IDs::ROLL_PERCENT, 100)));
+}
+
+void InternalState::setRollPercent(int percent) {
+    tree.setProperty(IDs::ROLL_PERCENT, juce::jlimit(0, 100, percent), nullptr);
+}
+
+// ========================================
+// LEGACY CHANCE GRID
 // ========================================
 
 bool InternalState::getPlayProbability(int index) const {
@@ -217,9 +239,29 @@ juce::ValueTree InternalState::getState() const {
 }
 
 void InternalState::setState(const juce::ValueTree& state) {
-    if (state.hasType(IDs::ROOT_TYPE)) {
-        tree.copyPropertiesFrom(state, nullptr);
-    }
+    if (! state.hasType(IDs::ROOT_TYPE)) return;
+    tree.copyPropertiesFrom(state, nullptr);
+
+    // Saved before per-step chance existed. The old chance grid only mattered while Roll was
+    // held, so every step keeps playing every pass and the grid's share of "on" cells becomes
+    // the Roll odds: old sessions sound the same, rolling or not.
+    for (int i = 0; i < ParamConstants::MAX_STEPS; ++i)
+        if (! state.hasProperty(IDs::stepChance(i)))
+            tree.setProperty(IDs::stepChance(i), 100, nullptr);
+    if (! state.hasProperty(IDs::ROLL_PERCENT))
+        tree.setProperty(IDs::ROLL_PERCENT, legacyGridPercent(), nullptr);
+}
+
+int InternalState::legacyGridPercent() const {
+    // Grid levels 0/1/2 are 8x8 / 4x4 / 2x2; each display cell is read from the top-left
+    // step of its block, the same way the grid was played.
+    const int level = juce::jlimit(0, 2, static_cast<int>(tree.getProperty(IDs::PROB_DIVISION_LEVEL, 0)));
+    const int dim = level == 1 ? 4 : level == 2 ? 2 : 8;
+    const int block = 8 / dim;
+    int on = 0;
+    for (int cell = 0; cell < dim * dim; ++cell)
+        if (getPlayProbability((cell / dim) * block * 8 + (cell % dim) * block)) ++on;
+    return juce::roundToInt(100.0 * on / (dim * dim));
 }
 
 // ========================================
@@ -251,7 +293,12 @@ void InternalState::initializeDefaults() {
     tree.setProperty(IDs::SEQ_LAST_PROB_INDEX, -1, nullptr);
     tree.setProperty(IDs::SEQ_VIEW_WINDOW_START, 0, nullptr);
 
-    // Initialize play probability (all true = 100%)
+    // Every step plays every pass; Roll fills every rolled step
+    for (int i = 0; i < ParamConstants::MAX_STEPS; ++i)
+        tree.setProperty(IDs::stepChance(i), 100, nullptr);
+    tree.setProperty(IDs::ROLL_PERCENT, 100, nullptr);
+
+    // Legacy chance grid (all on)
     for (int i = 0; i < ParamConstants::MAX_STEPS; ++i) {
         tree.setProperty(IDs::playProbability(i), true, nullptr);
     }

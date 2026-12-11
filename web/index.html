@@ -44,19 +44,13 @@
     </div>
 
     <div class="side">
-    <div id="side-seg" class="seg side-seg" role="group" aria-label="Side panel"><button data-s="chance">Chance</button><button data-s="steps">Steps</button></div>
-    <div class="prob-panel">
-      <div class="panel-head"><span class="label">Chance</span><b id="prob-val">100%</b></div>
-      <div class="prob-box"><div id="prob-grid" class="prob-grid" data-learn="probability" aria-label="Chance pattern. Drag to paint cells"></div></div>
-      <div class="prob-tools">
-        <button id="prob-dice" class="icon-btn small" data-icon="dice" aria-label="Scatter the pattern again"></button>
-        <input id="prob-slider" class="slider" type="range" min="0" max="100" step="1" value="100" aria-label="Chance that a rolled step plays">
-        <button id="prob-div" class="chip small" aria-label="Pattern size">8&#215;8</button>
-      </div>
-    </div>
-
     <div class="grid-panel">
       <div id="seq-grid" class="seq-grid" aria-label="Sequence overview. Tap a row to page, drag to set length"><div class="page-frame"></div></div>
+    </div>
+    <div class="roll-odds" data-learn="probability" title="While Roll is held: how many steps get a new note rather than a rest">
+      <span class="label">Roll</span>
+      <input id="prob-slider" class="slider" type="range" min="0" max="100" step="1" value="100" aria-label="While Roll is held, the chance that a step gets a new note rather than a rest">
+      <b id="prob-val">100%</b>
     </div>
     </div>
   </section>

@@ -178,8 +178,8 @@ void UiBridge::flush() {
         auto* tick = new juce::DynamicObject();
         tick->setProperty ("step", step);
         tick->setProperty ("sub", step >= 0 ? state.step (step).effectiveCurrentSubstep() : 0);
-        tick->setProperty ("note", step >= 0 ? state.getCurrentNoteForStep (step) : -1);
-        tick->setProperty ("probTick", state.getLastProbabilityIndex());
+        // what actually sounded: -1 for a rest or when the step's chance missed
+        tick->setProperty ("note", step >= 0 ? state.getLastPlayedNote() : -1);
         emit ("tick", juce::var (tick));
     }
 
@@ -215,6 +215,7 @@ juce::var UiBridge::buildSnapshot() const {
         step->setProperty ("count", s.substepCount());
         step->setProperty ("cur", s.currentSubstep());
         step->setProperty ("sel", juce::jlimit (0, s.substepCount() - 1, s.selectedSubstep()));
+        step->setProperty ("chance", s.chance());
         juce::Array<juce::var> notes;
         for (int n = 0; n < ParamConstants::MAX_SUBSTEPS; ++n)
             notes.add (filter.quantize (s.note (n)));
@@ -251,18 +252,7 @@ juce::var UiBridge::buildSnapshot() const {
     root->setProperty ("chord", chord);
     root->setProperty ("allowed", allowed);
 
-    // Chance grid: 64 underlying cells, shown as dim x dim blocks.
-    const int dim = state.getProbabilityGridDim();
-    const int block = 8 / dim;
-    juce::Array<juce::var> prob;
-    for (int i = 0; i < 64; ++i) prob.add (state.getPlayProbability (i));
-    int cellsOn = 0;
-    for (int cell = 0; cell < dim * dim; ++cell)
-        if (state.getPlayProbability ((cell / dim) * block * 8 + (cell % dim) * block)) ++cellsOn;
-    root->setProperty ("prob", prob);
-    root->setProperty ("probDim", dim);
-    root->setProperty ("probPercent", juce::roundToInt (100.0 * cellsOn / (dim * dim)));
-    root->setProperty ("probTick", state.getLastProbabilityIndex());
+    root->setProperty ("probPercent", state.getRollPercent());
 
     juce::Array<juce::var> colours;
     for (int pc = 0; pc < 12; ++pc)
@@ -397,16 +387,12 @@ void UiBridge::handleAction (const juce::String& action, const juce::var& payloa
         state.removeNoteRange (intOf (payload, "index"));
     }
     else if (action == "setProbPercent") {
-        state.setProbabilityPercentage (juce::jlimit (0, 100, intOf (payload, "percent", 100)));
+        state.setRollPercent (intOf (payload, "percent", 100));
     }
-    else if (action == "probPaint") {
-        paintProbabilityCell (intOf (payload, "cell", -1), boolOf (payload, "on"));
-    }
-    else if (action == "probReseed") {
-        state.reseedProbabilityPattern();
-    }
-    else if (action == "probDivision") {
-        state.setProbabilityDivisionLevel ((state.getProbabilityDivisionLevel() + 1) % 3);
+    else if (action == "setChance" && validStep (step)) {
+        // One drag sends many of these; only the first asks for an undo point.
+        if (boolOf (payload, "undo")) pushUndo();
+        state.setStepChance (step, intOf (payload, "chance", 100));
     }
     // ---- transport and settings
     else if (action == "playPause") {
@@ -519,18 +505,8 @@ void UiBridge::clearAll() {
         for (int n = 0; n < ParamConstants::MAX_SUBSTEPS; ++n) state.setStepNote (i, n, -1);
         state.setStepNotesLength (i, 1);
         state.setSelectedSubstepIndex (i, 0);
+        state.setStepChance (i, 100);
     }
-}
-
-void UiBridge::paintProbabilityCell (int cell, bool on) {
-    auto& state = processor.getState();
-    const int dim = state.getProbabilityGridDim();
-    if (cell < 0 || cell >= dim * dim) return;
-    const int block = 8 / dim;
-    const int top = (cell / dim) * block * 8 + (cell % dim) * block;
-    for (int r = 0; r < block; ++r)
-        for (int c = 0; c < block; ++c)
-            state.setPlayProbability (top + r * 8 + c, on);
 }
 
 void UiBridge::loadPreset (const juce::String& name) {
@@ -561,6 +537,7 @@ void UiBridge::pushUndo() {
     for (int i = 0; i < ParamConstants::MAX_STEPS; ++i) {
         auto& step = entry.steps[static_cast<size_t> (i)];
         step.count = state.getStepNotesLength (i);
+        step.chance = state.getStepChance (i);
         for (int n = 0; n < ParamConstants::MAX_SUBSTEPS; ++n)
             step.notes[static_cast<size_t> (n)] = state.getStepNote (i, n);
     }
@@ -577,6 +554,7 @@ void UiBridge::undo() {
         for (int n = 0; n < ParamConstants::MAX_SUBSTEPS; ++n)
             state.setStepNote (i, n, step.notes[static_cast<size_t> (n)]);
         state.setStepNotesLength (i, step.count);
+        state.setStepChance (i, step.chance);
         state.setSelectedSubstepIndex (i, juce::jlimit (0, step.count - 1, state.getSelectedSubstepIndex (i)));
     }
     state.setLength (entry.length);

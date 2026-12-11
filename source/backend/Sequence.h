@@ -86,7 +86,30 @@ public:
     }
 
     // ========================================
-    // PROBABILITY
+    // CHANCE AND ROLL ODDS
+    // ========================================
+
+    /** While Roll is held: % of rolled steps that get a note rather than a rest. */
+    int rollPercent() const {
+        return internal.getRollPercent();
+    }
+
+    void setRollPercent(int percent) {
+        internal.setRollPercent(percent);
+    }
+
+    /** The note the last tick actually sent, or -1 (a rest, or a step whose chance missed). */
+    int lastPlayedNote() const {
+        return lastPlayed.load(std::memory_order_relaxed);
+    }
+
+    /** Make the chance and Roll dice repeatable (tests). */
+    void seedRandom(unsigned int seed) {
+        dice.seed(seed);
+    }
+
+    // ========================================
+    // LEGACY CHANCE GRID (legacy JUCE editor only; playback ignores it)
     // ========================================
 
     int lastProbabilityIndex() const {
@@ -105,8 +128,10 @@ public:
         internal.setPlayProbability(index, shouldPlay);
     }
 
+    // The legacy editor's slider: sets the Roll odds and redraws the legacy grid.
     void setProbabilityPercentage(int percentage) {
         currentProbabilityPercentage = juce::jlimit(0, 100, percentage);
+        setRollPercent(currentProbabilityPercentage);
 
         const int dim = probabilityPattern.gridDim();
         const int gridCells = dim * dim;
@@ -193,6 +218,10 @@ public:
     /**
      * Advance the sequencer to the next step and return the note to play.
      * Called from processBlock.
+     *
+     * While Roll is held the step's note is rewritten first: a random note with the Roll odds,
+     * otherwise a rest. Then the step's own chance is rolled; a miss stays silent this pass
+     * but leaves the stored note alone.
      * @return quantized MIDI note, or -1 for rest
      */
     int tick() {
@@ -201,28 +230,26 @@ public:
         int idx = (currentIndex() + 1) % len;
         setCurrentIndex(idx);
 
-        const int displayCells = probabilityPattern.gridCellCount();
-        if (displayCells <= 0) return -1;
-        int tickN = (lastProbabilityIndex() + 1) % displayCells;
-        setLastProbabilityIndex(tickN);
-        const int probIdx = tickToUnderlyingIndex(tickN);
-
+        int note;
         if (isRandom()) {
             int substepIdx = step(idx).advanceSubstep();
-
-            if (!playProbability(probIdx)) {
+            if (rolls(rollPercent())) {
+                int stored = scaleQ.bake(generateRandomNoteUnquantized());
+                queueNoteWrite(idx, substepIdx, stored);
+                // Play the stored note the same way every later pass will (tickStep)
+                note = scaleQ.quantize(stored);
+            } else {
                 queueNoteWrite(idx, substepIdx, -1);
-                return -1;
+                note = -1;
             }
-
-            int unquantized = generateRandomNoteUnquantized();
-            int stored = scaleQ.bake(unquantized);
-            queueNoteWrite(idx, substepIdx, stored);
-            // Play the stored note the same way every later pass will (tickStep)
-            return scaleQ.quantize(stored);
+        } else {
+            note = tickStep(idx);
         }
 
-        return tickStep(idx);
+        if (note >= 0 && ! rolls(step(idx).chance()))
+            note = -1;
+        lastPlayed.store(note, std::memory_order_relaxed);
+        return note;
     }
 
     /** Tick a single step: advance its substep and return the quantized note. */
@@ -247,6 +274,7 @@ public:
         for (int s = 0; s < ParamConstants::MAX_SUBSTEPS; s++)
             tempNotes[s] = first.note(s);
         int tempLen = first.substepCount();
+        int tempChance = first.chance();
 
         for (int i = 0; i < len - 1; i++)
             step(i).copyNotesFrom(step(i + 1));
@@ -255,6 +283,7 @@ public:
         for (int s = 0; s < ParamConstants::MAX_SUBSTEPS; s++)
             last.setNote(s, tempNotes[s]);
         last.setSubstepCount(tempLen);
+        last.setChance(tempChance);
     }
 
     void nudgeRight() {
@@ -266,6 +295,7 @@ public:
         for (int s = 0; s < ParamConstants::MAX_SUBSTEPS; s++)
             tempNotes[s] = last.note(s);
         int tempLen = last.substepCount();
+        int tempChance = last.chance();
 
         for (int i = len - 1; i > 0; i--)
             step(i).copyNotesFrom(step(i - 1));
@@ -274,6 +304,7 @@ public:
         for (int s = 0; s < ParamConstants::MAX_SUBSTEPS; s++)
             first.setNote(s, tempNotes[s]);
         first.setSubstepCount(tempLen);
+        first.setChance(tempChance);
     }
 
     // ========================================
@@ -351,6 +382,16 @@ private:
 
     algorithms::probability::EdenGrowthPattern probabilityPattern;
     int currentProbabilityPercentage { 100 };
+
+    // Dice for chance and Roll odds. Only the audio thread rolls them (tick).
+    std::minstd_rand dice { std::random_device{}() };
+    std::atomic<int> lastPlayed { -1 };
+
+    bool rolls(int percent) {
+        if (percent >= 100) return true;
+        if (percent <= 0) return false;
+        return static_cast<int>(dice() % 100u) < percent;
+    }
 
     static int dimForLevel(int level) noexcept {
         // Levels 0/1/2 → grids 8x8 / 4x4 / 2x2.

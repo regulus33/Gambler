@@ -22,8 +22,8 @@ Gambler is a step sequencer that rolls the dice for you. You set the odds, choos
 Gambler makes no sound of its own: it plays your synths. Load it as a MIDI plugin in a host or DAW, or run the standalone app and send MIDI to other apps and hardware.
 
 - **Up to 64 steps**, each holding up to **8 notes** that cycle every time the step comes round
-- **Chance grid**: an 8×8 pattern decides how likely each step is to play
-- **Roll**: hold it and every step plays a fresh random note from your range
+- **Chance per step**: set how often each step plays, from always to never; it's rolled every time the step comes round
+- **Roll**: hold it and every step plays a fresh random note from your range, with odds you set
 - **Scale lock**: choose any of the 12 notes and up to three note ranges, set on a full keyboard you can drag, pinch and tap; every note stays in key
 - **Chord input**: play a chord on MIDI input and it becomes the note range
 - **Melody view**: see and edit the whole line on a piano roll
@@ -39,9 +39,9 @@ Gambler makes no sound of its own: it plays your synths. Load it as a MIDI plugi
 | **1** | **Top bar** | Presets (‹ › to step through, tap the name to save or load). **Scale / Melody** switches the upper half. Drag the tempo up or down; **1/16** sets the step size. Play/pause, stop, and **⋯** for *Export MIDI file*, *MIDI learn*, *Settings* and *Report a bug*. |
 | **2** | **Scale keys** | The notes Gambler is allowed to play. With **Latch** on, tap a key to add or remove it; with Latch off, a key is only in the scale while you hold it. |
 | **3** | **Range strip** | A keyboard of every MIDI note with the note range on it. Drag the range to move it, drag an edge to resize it, pinch to widen or narrow it, or tap anywhere to jump it there; **+** adds up to three ranges. **Chord off / Span / Exact** lets a chord on MIDI input set the range. **Bake** writes the scale and range into the notes as they are made, so later changes leave them alone; with Bake off, the scale and range apply as notes play. |
-| **4** | **Chance / Steps** | The switch on top shows one of two panels. **Chance**: how likely each step is to fire. Drag across the dots to paint them on or off, use the slider to set the overall chance, the dice to scatter a new pattern, and **8×8** to change the pattern size. **Steps**: all 64 steps at a glance. Tap a row to jump to that page, drag to set the sequence length, double-tap to move the playhead. |
+| **4** | **Steps overview** | All 64 steps at a glance, showing the rows in use plus one spare. Tap a row to jump to that page, drag to set the sequence length, double-tap to move the playhead. The **Roll** slider below sets how many rolled steps get a note rather than a rest while Roll is held. |
 | **5** | **Cycle** | The notes inside the selected step. Each pass of the sequence plays the next one. **+** adds a note (up to 8), ✕ removes one. **LEN** sets the sequence length. |
-| **6** | **Steps** | The 8 steps on the current page. Tap to select, drag up or down to change the note, swipe sideways to change page. |
+| **6** | **Steps** | The 8 steps on the current page. Tap to select, drag up or down to change the note, swipe sideways to change page. Drag the bar along the bottom of a step sideways to set its chance (striped when below 100%); double-tap the bar to reset it. |
 | **7** | **Actions** | **Roll** (hold) plays random notes. **Nudge** rotates the whole sequence one step left or right, **Duplicate** doubles the sequence by copying it onto the end, **Shuffle** mixes the order of the steps, **Random** re-rolls one step or all of them, **Clear** empties the step or page, **Undo** takes it back. |
 
 The **Melody view** shows the same sequence as a piano roll. Drag a note to change it, drag across steps to draw, or drag the note names to scroll.
@@ -126,7 +126,7 @@ The editor is a web page in [`web/`](web/). Open `web/index.html` in a browser a
 source/
   PluginProcessor.*   the controller: owns state, clock, MIDI in/out, presets
   backend/            Sequence, Step, SequenceState, Clock, DawSync, ScaleQuantizer, MIDI learn
-  algorithms/         the "Eden growth" chance pattern
+  algorithms/         the old "Eden growth" chance grid (legacy editor only)
   bridge/UiBridge.*   the one seam between the engine and the UI (events out, actions in)
   web/WebEditor.*     the plugin window: a WKWebView/WebView2 showing web/
   ui/                 the original JUCE component editor (still built, used by the visual tests)

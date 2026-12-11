@@ -14,7 +14,7 @@ Key concepts:
 
 - **Step / substep**: 64 top-level steps. Each step has 1–8 substeps that cycle when the step is triggered. Substeps are the actual playable notes.
 - **Scale & ranges**: A global 12-note scale and up to three MIDI note ranges constrain which notes can sound. A chord held on MIDI input can stand in for the ranges. Quantization can be live (non-destructive) or baked into stored data.
-- **Probability / Roll**: An Eden-growth probability pattern decides which steps/rests play. A separate "random mode" (Roll) replaces stored notes with random ones from the range.
+- **Chance / Roll**: Each step has a chance (0–100%), rolled every time it comes round. While Roll is held, steps get random notes from the range, or rests, by the Roll odds.
 - **Clock modes**: Internal clock, DAW-synced clock, or external MIDI clock.
 - **MIDI Learn**: Map external CC or note messages to on-screen controls.
 - **Presets**: Saved as XML in the user's app-data directory.
@@ -43,7 +43,7 @@ The code is organized into a few clear layers. Know them before you change anyth
 │  Domain Layer                           │
 │  Sequence → Step → InternalState        │
 │  ScaleQuantizer → Scale                 │
-│  EdenGrowthPattern (probability)        │
+│  EdenGrowthPattern (legacy editor only) │
 ├─────────────────────────────────────────┤
 │  JUCE / OS / iOS Native Layer           │
 │  MidiOutput, MidiBuffer, FileChooser,   │
@@ -72,7 +72,7 @@ This is the most important design decision in the app.
 | Store | Owns | Why |
 |-------|------|-----|
 | **APVTS** | Global scale notes, clock mode/BPM/subdivision, sequence length, selected step, random/shift flags, output channel, user preferences, all mappable button triggers, note colours | Must be visible to the DAW for automation and plugin state recall. |
-| **InternalState** | Per-step note data (64 × 8), substep lengths/current/selected indices, per-step modulations (7 slots), play-probability bools (64), view window, current index, last probability index | Too many parameters to expose as DAW automation lanes; also changes too fast during playback. ValueTree makes listener-based UI updates easy. |
+| **InternalState** | Per-step note data (64 × 8), substep lengths/current/selected indices, per-step modulations (7 slots), per-step chance (64) and the Roll odds, the legacy editor's chance grid, view window, current index | Too many parameters to expose as DAW automation lanes; also changes too fast during playback. ValueTree makes listener-based UI updates easy. |
 
 `SequenceState` is the unified read/write API over both. UI code and most processor code should go through `SequenceState`, not directly to APVTS or InternalState.
 
@@ -112,7 +112,7 @@ processBlock(buffer, midiMessages)
 
 1. Send an immediate note-off for the previous note (mono voice).
 2. Call `SequenceState::tick()` → `Sequence::tick()`.
-3. `Sequence::tick()` advances the current step, advances the substep, checks probability, and either returns a stored quantized note or (in random mode) generates a random note.
+3. `Sequence::tick()` advances the current step and its substep, takes the stored quantized note (or, in random mode, a random note or a rest by the Roll odds), then rolls the step's chance; a miss is silent for that pass.
 4. Emit selected CC modulations, then a note-on.
 5. Schedule a future note-off after `noteLength × samplesPerStep`.
 6. Fire `onSequenceTick` callback so the UI can repaint.
@@ -174,7 +174,8 @@ This same XML format is used for both DAW plugin state (`getStateInformation` / 
 
 - Advances `currentIndex` modulo sequence length.
 - Advances the active substep for that step.
-- Checks probability (in random mode, a rest also stores `-1` for the generated note).
+- In random mode, rewrites the step's note: a random note with the Roll odds, otherwise a rest (`-1`).
+- Rolls the step's chance; a miss returns `-1` for this pass but leaves the stored note alone.
 - Returns the quantized note, or `-1` for a rest.
 
 `Sequence::tickStep()` is the non-random path: it just advances the substep and quantizes the stored note.
@@ -204,18 +205,18 @@ Bake is only *active* (`ScaleQuantizer::bakeActive()`) while Range Follows Chord
 
 **Chords and the scale.** With Latch off, or with Range Follows Chord on, a chord held on MIDI input replaces the scale with its pitch classes. The chord is temporary: once it is let go (releasing the keys with Latch off, or turning Latch off), the scale from before it comes back (`PluginProcessor::syncScaleToChord`). With Latch on and Range Follows Chord off, MIDI keys toggle scale notes instead; those are edits to the scale and stay.
 
-### 4.3 Probability / Roll
+### 4.3 Chance / Roll
 
-Probability is not per-step probability in the traditional sense. It is driven by `EdenGrowthPattern`:
+Two numbers decide what plays, both stored in InternalState and saved with presets:
 
-- The pattern lives on a grid of dimension 8×8, 4×4, or 2×2 (the "division level").
-- The grid is tiled across the 64-step sequence, so each pattern cell controls a block of steps.
-- The user sets a percentage of active cells. The pattern generator produces clustered "Eden growth" shapes.
-- `Sequence::tick()` maps the current tick counter to a pattern cell via `tickToUnderlyingIndex()` and checks `playProbability(probIdx)`.
+- **Step chance** (`step_X_chance`, 0–100, default 100): how often a step plays. `Sequence::tick()` rolls it every time the step comes round, Roll or not. A miss is silent for that pass only; the stored note stays. The web UI shows it as the bar along the bottom of each pad. Nudge, Duplicate and Shuffle carry it with the step's notes; Clear page and Clear all reset it to 100; undo restores it.
+- **Roll odds** (`roll_percent`, 0–100, default 100; the `probPercent` the UI shows): while Roll is held, the share of rolled steps that get a note rather than a rest. It is a plain coin flip per step.
 
-In **random mode** (Roll), the probability grid decides whether the step is a rest. If it plays, a new random note is generated from the range, baked (if Bake is active), stored, and played through `quantize()`, exactly as every later pass plays it.
+In **random mode** (Roll), the step first gets a new note: a random note from the range with the Roll odds, baked (if Bake is active), stored, and played through `quantize()` exactly as every later pass plays it; otherwise a rest is stored. The step's chance is then rolled as usual.
 
-`currentProbabilityPercentage` and the pattern are regenerated whenever the probability percentage or division level changes.
+The dice (`Sequence::rolls`) are a small `minstd_rand` owned by `Sequence` and only rolled on the audio thread; `seedRandom()` makes them repeatable in tests. `lastPlayedNote()` reports what the last tick actually sent, which the UI's `tick` event uses.
+
+**History.** Until 1.0.x, chance was a single 8×8 / 4×4 / 2×2 "Eden growth" grid (`EdenGrowthPattern`, the `prob_X` bools) that only mattered while Roll was held. `InternalState::setState()` migrates old saves: every step gets 100% chance and the grid's share of "on" cells becomes the Roll odds, so old sessions play the same. The grid and `EdenGrowthPattern` are still compiled for the legacy JUCE editor (and its snapshot tests); playback ignores them.
 
 ### 4.4 Clock
 
@@ -368,7 +369,7 @@ If you disable scale degrees or shrink the range, stored notes may no longer qua
 | **Change playback behavior** | `source/backend/Sequence.h` (`tick`, `tickStep`), then `source/PluginProcessor.cpp` (`tickSequencer`). |
 | **Change clock / sync** | `source/backend/Clock.h`, `source/backend/DawSync.h`, `source/PluginProcessor.cpp` (`handleClockParam`, `processClockForBlock`). |
 | **Change scale / quantization** | `source/backend/ScaleQuantizer.h`, `source/backend/Scale.h`. |
-| **Change probability / Roll** | `source/algorithms/probability/EdenGrowthPattern.h`, `source/backend/Sequence.h` (`setProbabilityPercentage`, `tick`). |
+| **Change chance / Roll** | `source/backend/Sequence.h` (`tick`, `rolls`), `source/backend/InternalState.cpp` (storage and the old-grid migration), `source/bridge/UiBridge.cpp` (`setChance`, `setProbPercent`). |
 | **Add / wire a UI control** | `web/index.html` + `web/js/app.js` for the control, a new action in the contract at the top of `web/js/bridge.js`, then handle it in `source/bridge/UiBridge.cpp` (and in `web/js/mock-engine.js` so the browser preview keeps working). |
 | **Add a preset field** | Ensure it lives in APVTS or InternalState; `getStateAsXml` / `loadStateFromXml` / `getStateInformation` / `setStateInformation` already save both stores. |
 | **Add MIDI learn support** | `source/backend/MidiLearnRegistry/`, `source/backend/MidiMapping/`, and `handleMidiMapping()` in `PluginProcessor.cpp`. |

@@ -433,7 +433,7 @@ void PluginProcessor::setStateInformation (const void* data, int sizeInBytes) {
             // Load InternalState (non-MIDI-mappable state: step notes, modulations, etc.)
             if (auto* internalStateXml = rootXml->getChildByName (InternalState::IDs::ROOT_TYPE)) {
                 internalState.setState (juce::ValueTree::fromXml (*internalStateXml));
-                getState().syncProbabilityFromState(); // the chance grid lives partly in memory
+                getState().syncProbabilityFromState(); // the legacy editor's chance grid lives partly in memory
                 DBG ("  - InternalState loaded (step notes, modulations, etc.)");
             }
 
@@ -543,6 +543,7 @@ void PluginProcessor::handleSecondaryRowParam (const juce::String& id, bool isOn
         for (int i = 0; i < stepsToCopy; i++) {
             const int dstIdx = currentLength + i;
             state.setStepNotesLength (dstIdx, state.getStepNotesLength (i));
+            state.setStepChance (dstIdx, state.getStepChance (i));
             for (int n = 0; n < ParamConstants::MAX_SUBSTEPS; n++) {
                 state.setStepNote (dstIdx, n, state.getStepNote (i, n));
             }
@@ -553,9 +554,11 @@ void PluginProcessor::handleSecondaryRowParam (const juce::String& id, bool isOn
     }
     if (id == Params::Keys::ID::CLEAR_WINDOW) {
         const int windowStart = state.getViewWindowStart();
-        for (int i = windowStart; i < windowStart + 8 && i < ParamConstants::MAX_STEPS; i++)
+        for (int i = windowStart; i < windowStart + 8 && i < ParamConstants::MAX_STEPS; i++) {
             for (int n = 0; n < ParamConstants::MAX_SUBSTEPS; n++)
                 state.setStepNote (i, n, -1);
+            state.setStepChance (i, 100);
+        }
         DBG ("CLEAR_WINDOW triggered - cleared steps from " + juce::String (windowStart));
         return;
     }
@@ -573,6 +576,7 @@ void PluginProcessor::handleSecondaryRowParam (const juce::String& id, bool isOn
         for (int n = 0; n < ParamConstants::MAX_SUBSTEPS; n++)
             state.setStepNote (selectedStep, n, -1);
         state.setStepNotesLength (selectedStep, 1);
+        state.setStepChance (selectedStep, 100);
         DBG ("CLEAR_STEP_ALL triggered - wiped step " + juce::String (selectedStep));
         return;
     }
@@ -603,6 +607,9 @@ void PluginProcessor::performShuffle() {
         std::uniform_int_distribution<> dis (0, i);
         const int j = dis (gen);
         const int lenI = state.getStepNotesLength (i);
+        const int chanceI = state.getStepChance (i);
+        state.setStepChance (i, state.getStepChance (j));
+        state.setStepChance (j, chanceI);
         std::array<int, ParamConstants::MAX_SUBSTEPS> notesI{};
         for (int n = 0; n < ParamConstants::MAX_SUBSTEPS; n++)
             notesI[static_cast<size_t> (n)] = state.getStepNote (i, n);
@@ -975,7 +982,7 @@ void PluginProcessor::loadStateFromXml (const juce::XmlElement& xml) {
     // Load InternalState (non-MIDI-mappable state: step notes, modulations, etc.)
     if (auto* internalStateXml = xml.getChildByName (InternalState::IDs::ROOT_TYPE)) {
         internalState.setState (juce::ValueTree::fromXml (*internalStateXml));
-        getState().syncProbabilityFromState(); // the chance grid lives partly in memory
+        getState().syncProbabilityFromState(); // the legacy editor's chance grid lives partly in memory
         DBG ("  - InternalState loaded (step notes, modulations, etc.)");
     }
 
@@ -1173,9 +1180,9 @@ void PluginProcessor::handleNoteSlider (int midiValue) {
 }
 
 void PluginProcessor::handleProbabilitySlider (float normalizedValue) {
-    const int percentage = static_cast<int> (normalizedValue * 100.0f);
-    getState().setProbabilityPercentage (percentage);
-    DBG ("  → Probability changed to " << percentage << "%");
+    const int percentage = juce::roundToInt (normalizedValue * 100.0f);
+    getState().setRollPercent (percentage);
+    DBG ("  → Roll odds changed to " << percentage << "%");
     fireTickCallback();
 }
 

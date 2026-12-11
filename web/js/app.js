@@ -29,14 +29,6 @@
   const ui = { page: 0, drag: null, lenPreview: null, playedPc: -1, range: 0, view: 'scale' };
   try { ui.view = localStorage.getItem('gambler.view') === 'melody' ? 'melody' : 'scale'; } catch (e) { /* storage unavailable */ }
 
-  // The side panel shows Chance or the sequence overview (Steps), one at a time.
-  ui.side = 'chance';
-  try { ui.side = localStorage.getItem('gambler.side') === 'steps' ? 'steps' : 'chance'; } catch (e) { /* storage unavailable */ }
-  function applyLayout() {
-    document.body.classList.toggle('side-chance', ui.side === 'chance');
-    document.body.classList.toggle('side-steps', ui.side === 'steps');
-    $$('#side-seg button').forEach((b) => b.classList.toggle('is-on', b.dataset.s === ui.side));
-  }
   function remember(key, value) {
     try { localStorage.setItem(key, value); } catch (e) { /* storage unavailable */ }
   }
@@ -61,15 +53,22 @@
     keyLabels[k.pc] = label;
   });
   const isBlackKey = (pc) => [1, 3, 6, 8, 10].includes(pc);
+  // A held / playing key looks pressed in: its colour a shade darker.
+  const pressedShade = (hex) => {
+    const n = parseInt(hex.slice(1), 16);
+    const d = (v) => Math.round(v * 0.8);
+    return 'rgb(' + d(n >> 16) + ',' + d((n >> 8) & 255) + ',' + d(n & 255) + ')';
+  };
 
   // ---- pads
   const padsEl = $('#pads');
   const pads = Array.from({ length: 8 }, (_, i) => {
-    const pad = el('div', 'pad', '<span class="pad-index"></span><span class="pad-note"></span><span class="pips"></span>');
+    const pad = el('div', 'pad', '<span class="pad-index"></span><span class="pad-note"></span><span class="pips"></span>' +
+      '<span class="pad-chance" role="slider" aria-label="Chance this step plays"><b><i></i></b></span>');
     pad.dataset.learn = 'step-' + i;
     pad.setAttribute('role', 'button');
     padsEl.appendChild(pad);
-    return { root: pad, index: $('.pad-index', pad), note: $('.pad-note', pad), pips: $('.pips', pad) };
+    return { root: pad, index: $('.pad-index', pad), note: $('.pad-note', pad), pips: $('.pips', pad), chance: $('.pad-chance', pad) };
   });
 
   // ---- cycle lane
@@ -84,6 +83,7 @@
 
   // ---- overview grid
   const gridEl = $('#seq-grid');
+  const pageFrame = $('.page-frame', gridEl);
   const cells = Array.from({ length: 64 }, (_, i) => {
     const cell = el('div', 'seq-cell');
     cell.dataset.i = i;
@@ -179,7 +179,8 @@
     const selNote = selStep.notes[selStep.sel];
     const activePc = playing ? ui.playedPc : selNote >= 0 ? selNote % 12 : -1;
     for (let pc = 0; pc < 12; pc++) {
-      keyPaths[pc].style.fill = S.scale[pc] ? S.colours[pc] : isBlackKey(pc) ? '#bababa' : '#ffffff';
+      const fill = S.scale[pc] ? S.colours[pc] : isBlackKey(pc) ? '#bababa' : '#ffffff';
+      keyPaths[pc].style.fill = pc === activePc ? pressedShade(fill) : fill;
       keyLabels[pc].classList.toggle('is-active', pc === activePc);
     }
     $('#latch').classList.toggle('is-on', S.latch);
@@ -192,11 +193,17 @@
     // ---- range
     drawRanges();
 
-    // ---- chance
-    drawProb();
+    // ---- roll odds
+    $('#prob-val').textContent = S.probPercent + '%';
+    const slider = $('#prob-slider');
+    if (!slider.matches(':active')) slider.value = S.probPercent;
 
-    // ---- overview grid
+    // ---- overview grid: only the rows the sequence uses, plus one spare row to drag the length into
+    // (frozen while a length drag is in progress, so cells don't move under the finger)
+    const rows = ui.gridRows || Math.min(8, Math.max(Math.ceil(S.length / 8) + 1, ui.page + 1));
+    gridEl.style.setProperty('--rows', rows);
     cells.forEach((cell, i) => {
+      cell.hidden = i >= rows * 8;
       const st = S.steps[i];
       const ghost = i >= len;
       const note = st.notes[shownSub(st)];
@@ -206,7 +213,9 @@
         (!ghost && playing && i === S.currentStep ? ' is-playing' : '');
       cell.style.setProperty('--c', !ghost && note >= 0 ? S.colours[note % 12] : '');
     });
-    gridEl.style.setProperty('--page', ui.page);
+    const pageCell = cells[ui.page * 8];
+    pageFrame.style.top = pageCell.offsetTop - 2 + 'px';
+    pageFrame.style.height = pageCell.offsetHeight + 4 + 'px';
 
     // ---- cycle lane
     $('#lane-step').textContent = 'Step ' + (S.selectedStep + 1);
@@ -239,15 +248,20 @@
       const st = S.steps[abs];
       const ghost = abs >= len;
       const editing = ui.drag && ui.drag.step === abs;
+      const chancing = ui.chanceDrag === abs;
       const note = ghost ? -1 : st.notes[editing ? ui.drag.sub : shownSub(st)];
       pad.root.className = 'pad' +
         (ghost ? ' is-ghost' : note < 0 ? ' is-rest' : '') +
         (abs === S.selectedStep && !ghost ? ' is-selected' : '') +
         (!ghost && playing && abs === S.currentStep ? ' is-playing' : '') +
-        (editing ? ' is-dragging' : '');
+        (editing ? ' is-dragging' : '') +
+        (!ghost && st.chance < 100 ? ' is-chancy' : '');
       pad.root.style.setProperty('--c', note >= 0 ? S.colours[note % 12] : '');
       pad.index.textContent = abs + 1;
-      pad.note.textContent = ghost ? '' : note >= 0 ? noteName(note) : '\u2013';
+      pad.note.textContent = ghost ? '' : chancing ? st.chance + '%' : note >= 0 ? noteName(note) : '\u2013';
+      pad.chance.hidden = ghost;
+      pad.chance.style.setProperty('--chance', ghost ? '' : st.chance + '%');
+      pad.chance.setAttribute('aria-valuenow', ghost ? '' : st.chance);
       pad.pips.innerHTML = !ghost && st.count > 1
         ? Array.from({ length: st.count }, (_, k) => '<i' + (k === shownSub(st) ? ' class="is-cur"' : '') + '></i>').join('')
         : '';
@@ -259,7 +273,6 @@
     actionEls.duplicate.disabled = S.length >= 64;
 
     document.body.classList.toggle('view-melody', ui.view === 'melody');
-    applyLayout();
     $$('#view-seg button').forEach((b) => b.classList.toggle('is-on', b.dataset.v === ui.view));
     if (ui.view === 'melody') roll.draw(len);
 
@@ -286,9 +299,24 @@
     for (let n = 0; n < 128; n += 12) {
       const label = el('span', 'range-octave', noteName(n));
       label.style.left = notePct(n);
+      label.dataset.note = n;
       octaves.appendChild(label);
     }
   })();
+
+  // Hide octave names that a range edge would cut through (the range's badge names its ends).
+  function hideCutOctaves() {
+    const width = $('#range-track').clientWidth;
+    if (!width) return;
+    const edges = S.ranges.flatMap((r) => [(r.min / 128) * width, ((r.max + 1) / 128) * width]);
+    const margin = 6; // the range border plus a little air
+    $('#range-octaves').querySelectorAll('.range-octave').forEach((label) => {
+      const left = label.offsetLeft + 3; // matches the label's translateX
+      const right = left + label.offsetWidth;
+      label.style.visibility = edges.some((x) => x > left - margin && x < right + margin) ? 'hidden' : '';
+    });
+  }
+  window.addEventListener('resize', () => { if (S) render(); }); // octave labels and the page frame are placed in pixels
 
   let rangeEls = [];
   let chordMarks = []; // the held chord drawn over the range strip
@@ -335,35 +363,14 @@
     label.textContent = !following ? noteName(active.min) + '\u2013' + noteName(active.max)
       : S.rangeFollow === 1 ? noteName(chord[0]) + '\u2013' + noteName(chord[chord.length - 1])
       : chord.length + (chord.length === 1 ? ' note' : ' notes');
+    // The badge inside the range already names it; the side label is only needed while a chord
+    // sets the range or when the range is too narrow for its badge. visibility keeps the layout still.
+    const badge = rangeEls[ui.range].fill;
+    const badgeFits = badge.firstChild.offsetWidth + 8 <= badge.clientWidth;
+    label.style.visibility = following || !badgeFits ? '' : 'hidden';
+    hideCutOctaves();
     $('#range-add').hidden = S.ranges.length >= 3;
     $('#range-remove').hidden = S.ranges.length < 2;
-  }
-
-  let probDim = 0;
-  let probCells = [];
-  function drawProb() {
-    const grid = $('#prob-grid');
-    if (probDim !== S.probDim) {
-      probDim = S.probDim;
-      grid.innerHTML = '';
-      grid.style.setProperty('--dim', probDim);
-      probCells = Array.from({ length: probDim * probDim }, (_, i) => {
-        const cell = el('div', 'prob-cell');
-        cell.dataset.cell = i;
-        grid.appendChild(cell);
-        return cell;
-      });
-    }
-    const block = 8 / probDim;
-    probCells.forEach((cell, i) => {
-      const under = Math.floor(i / probDim) * block * 8 + (i % probDim) * block;
-      cell.classList.toggle('is-on', S.prob[under]);
-      cell.classList.toggle('is-tick', S.transport !== 'stopped' && i === S.probTick);
-    });
-    $('#prob-val').textContent = S.probPercent + '%';
-    $('#prob-div').textContent = probDim + '\u00d7' + probDim;
-    const slider = $('#prob-slider');
-    if (document.activeElement !== slider || !slider.matches(':active')) slider.value = S.probPercent;
   }
 
   function drawLearn() {
@@ -459,7 +466,8 @@
   pads.forEach((pad, i) => {
     const absOf = () => ui.page * 8 + i;
     pitchGesture(pad.root, {
-      target: () => {
+      target: (e) => {
+        if (e.target.closest('.pad-chance')) return null; // the chance bar has its own gesture
         const step = absOf();
         return { step, sub: S.steps[step].sel, editable: step < S.length };
       },
@@ -482,6 +490,45 @@
       send('shiftNote', { step, sub: S.steps[step].sel, delta: wheelAcc < 0 ? 1 : -1 });
       wheelAcc = 0;
     }, { passive: false });
+  });
+
+  // ---- chance bars: drag sideways to set how often the step plays, double tap for 100%
+  pads.forEach((pad, i) => {
+    const bar = pad.chance;
+    let g = null;
+    let lastTap = 0;
+    bar.addEventListener('pointerdown', (e) => {
+      const step = ui.page * 8 + i;
+      if (e.button || step >= S.length) return;
+      bar.setPointerCapture(e.pointerId);
+      g = { id: e.pointerId, step, x: e.clientX, start: S.steps[step].chance, moved: false, width: bar.clientWidth };
+    });
+    bar.addEventListener('pointermove', (e) => {
+      if (!g || e.pointerId !== g.id) return;
+      const dx = e.clientX - g.x;
+      if (!g.moved && Math.abs(dx) < 6) return;
+      const chance = clamp(Math.round(g.start + (dx / Math.max(60, g.width)) * 100), 0, 100);
+      if (!g.moved || chance !== S.steps[g.step].chance) {
+        send('setChance', { step: g.step, chance, undo: !g.moved });
+        S.steps[g.step].chance = chance; // show it now; the engine's state push confirms it
+      }
+      g.moved = true;
+      ui.chanceDrag = g.step;
+      render();
+    });
+    const end = (e) => {
+      if (!g || e.pointerId !== g.id) return;
+      if (!g.moved && e.type === 'pointerup') {
+        const now = performance.now();
+        if (now - lastTap < 350) send('setChance', { step: g.step, chance: 100, undo: true });
+        lastTap = now;
+      }
+      g = null;
+      ui.chanceDrag = null;
+      render();
+    };
+    bar.addEventListener('pointerup', end);
+    bar.addEventListener('pointercancel', end);
   });
 
   // ---- cycle slots
@@ -514,6 +561,7 @@
       if (start < 0) return;
       gridEl.setPointerCapture(e.pointerId);
       g = { start, dragged: false };
+      ui.gridRows = +gridEl.style.getPropertyValue('--rows'); // hold the row count until the finger lifts
     });
     gridEl.addEventListener('pointermove', (e) => {
       if (!g) return;
@@ -534,6 +582,7 @@
       }
       g = null;
       ui.lenPreview = null;
+      ui.gridRows = 0;
       render();
     };
     gridEl.addEventListener('pointerup', end);
@@ -682,45 +731,10 @@
     range.addEventListener('pointercancel', end);
   })();
 
-  $$('#side-seg button').forEach((b) => b.addEventListener('click', () => {
-    ui.side = b.dataset.s;
-    remember('gambler.side', ui.side);
-    render();
-  }));
-
   $('#range-add').addEventListener('click', () => { ui.range = S.ranges.length; send('addRange'); });
   $('#range-remove').addEventListener('click', () => send('removeRange', { index: ui.range }));
 
-  // ---- chance: drag across the dots to paint them on or off
-  (function () {
-    const grid = $('#prob-grid');
-    let paint = null;
-    const cellAt = (e) => {
-      const hit = document.elementFromPoint(e.clientX, e.clientY);
-      const cell = hit && hit.closest('.prob-cell');
-      return cell ? +cell.dataset.cell : -1;
-    };
-    const apply = (e) => {
-      const cell = cellAt(e);
-      if (cell < 0 || cell === paint.last) return;
-      paint.last = cell;
-      send('probPaint', { cell, on: paint.on });
-    };
-    grid.addEventListener('pointerdown', (e) => {
-      const cell = cellAt(e);
-      if (cell < 0) return;
-      grid.setPointerCapture(e.pointerId);
-      paint = { on: !probCells[cell].classList.contains('is-on'), last: -1 };
-      apply(e);
-    });
-    grid.addEventListener('pointermove', (e) => { if (paint) apply(e); });
-    const end = () => { paint = null; };
-    grid.addEventListener('pointerup', end);
-    grid.addEventListener('pointercancel', end);
-  })();
   $('#prob-slider').addEventListener('input', (e) => send('setProbPercent', { percent: +e.target.value }));
-  $('#prob-dice').addEventListener('click', () => send('probReseed'));
-  $('#prob-div').addEventListener('click', () => send('probDivision'));
 
   // ---- length: drag sideways, or tap the left / right half
   (function () {
@@ -1070,7 +1084,7 @@
     const b = e.target.closest('button');
     if (!b) return;
     ui.view = b.dataset.v;
-    try { localStorage.setItem('gambler.view', ui.view); } catch (err) { /* storage unavailable */ }
+    remember('gambler.view', ui.view);
     render();
   });
 
@@ -1201,7 +1215,6 @@
   bridge.on('tick', (t) => {
     if (!S) return;
     S.currentStep = t.step;
-    S.probTick = t.probTick;
     S.steps[t.step].cur = t.sub;
     ui.playedPc = t.note >= 0 ? t.note % 12 : -1;
     if (S.followStep) ui.page = Math.floor(t.step / 8);

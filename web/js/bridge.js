@@ -6,19 +6,20 @@
 // Engine -> UI events
 //   state  full snapshot, pushed (coalesced) after anything changes:
 //     length, selectedStep, currentStep, transport ('stopped'|'playing'|'paused'), roll
-//     steps[64]   { count, cur, sel, notes[8] }  notes are quantized for display, -1 = rest
+//     steps[64]   { count, cur, sel, chance, notes[8] }  notes are quantized for display, -1 = rest
+//                 chance 0..100: how often the step plays, rolled every time it comes round
 //     scale[12]   bool per pitch class;  latch, bake
 //     ranges[1..3] { min, max } MIDI notes; a note is allowed if it is inside any range
 //     rangeFollow 0 off | 1 span | 2 exact;  chord[] the MIDI chord in use (empty if none)
 //     allowed[]   every note editing and Roll can land on right now (melody grid rows)
-//     prob[64]    bool grid;  probDim (8|4|2), probPercent, probTick
+//     probPercent while Roll is held, the % of steps that get a new note rather than a rest
 //     colours[12] '#rrggbb'
 //     bpm, subdivision (0..3), clockMode (0 internal, 1 host, 2 MIDI clock)
 //     channel, noteLength, previewNotes, followStep
 //     presets[] names, presetName
 //     learn       { active, selected, mappings: { controlId: 'CC 21' } }
 //     canUndo
-//   tick   { step, sub, note, probTick }  once per sequencer step
+//   tick   { step, sub, note }  once per sequencer step (note -1: a rest, or the step's chance said no)
 //   noteOff  the sounding note ended (clears the key highlight)
 //   toast  string
 //
@@ -31,7 +32,7 @@
 //   nudge {dir}  duplicate  shuffle  randomize {scope}  clear {scope}  undo
 //                                    scope: 'step' | 'page' (clear only) | 'all'
 //   setScaleNote {pc, on}            setRange {index, min, max}  addRange  removeRange {index}
-//   setProbPercent {percent}         probPaint {cell, on}  probReseed  probDivision
+//   setProbPercent {percent}         setChance {step, chance, undo}  undo: true on the first change of a gesture
 //   playPause  stop
 //   setParam {id, value}             ids: bpm subdivision clockMode channel noteLength
 //                                         previewNotes followStep latch bake rangeFollow

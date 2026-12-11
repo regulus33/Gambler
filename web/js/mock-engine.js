@@ -25,6 +25,7 @@
       count: 1,
       cur: -1,
       sel: 0,
+      chance: 100, // % chance the step plays each time it comes round
     });
 
     const s = {
@@ -41,9 +42,7 @@
       bake: false,
       rangeFollow: 0,
       chord: [], // set by the test-only action midiChord: there is no MIDI input in a browser
-      prob: Array(64).fill(true),
-      probDim: 8,
-      probTick: -1,
+      probPercent: 100, // while rolling: % of rolled steps that get a note rather than a rest
       colours: DEFAULT_COLOURS.slice(),
       bpm: 120,
       subdivision: 2,
@@ -62,6 +61,8 @@
     for (let i = 0; i < MAX_STEPS; i++) s.steps.push(makeStep(i < demo.length ? demo[i] : 60));
     Object.assign(s.steps[2], { notes: [60, 63, 67, -1, -1, -1, -1, -1], count: 3 });
     Object.assign(s.steps[6], { notes: [58, 70, -1, -1, -1, -1, -1, -1], count: 2 });
+    s.steps[5].chance = 50;
+    s.steps[7].chance = 25;
 
     // ---------- scale / range (ported from ScaleQuantizer) ----------
     const inScale = (n) => s.scale[((n % 12) + 12) % 12];
@@ -145,10 +146,7 @@
       return pool[Math.floor(Math.random() * pool.length)];
     }
 
-    // ---------- probability ----------
-    let probOrder = [];
-    let probPercent = 100;
-
+    // ---------- chance ----------
     function shuffled(n) {
       const a = Array.from({ length: n }, (_, i) => i);
       for (let i = n - 1; i > 0; i--) {
@@ -157,31 +155,7 @@
       }
       return a;
     }
-
-    const underlying = (cell) => {
-      const block = 8 / s.probDim;
-      return Math.floor(cell / s.probDim) * block * 8 + (cell % s.probDim) * block;
-    };
-
-    function setProbCell(cell, on) {
-      const block = 8 / s.probDim;
-      const top = underlying(cell);
-      for (let r = 0; r < block; r++) for (let c = 0; c < block; c++) s.prob[top + r * 8 + c] = on;
-    }
-
-    function applyProbPercent() {
-      const cells = s.probDim * s.probDim;
-      if (probOrder.length !== cells) probOrder = shuffled(cells);
-      const n = Math.round((probPercent / 100) * cells);
-      probOrder.forEach((cell, i) => setProbCell(cell, i < n));
-    }
-
-    function measuredProbPercent() {
-      const cells = s.probDim * s.probDim;
-      let on = 0;
-      for (let i = 0; i < cells; i++) if (s.prob[underlying(i)]) on++;
-      return Math.round((on / cells) * 100);
-    }
+    const rolls = (percent) => Math.random() * 100 < percent;
 
     // ---------- undo ----------
     const undoStack = [];
@@ -249,15 +223,13 @@
     function tick() {
       const idx = (s.currentStep + 1) % s.length;
       s.currentStep = idx;
-      const cells = s.probDim * s.probDim;
-      s.probTick = (s.probTick + 1) % cells;
       const st = s.steps[idx];
       const sub = advanceSub(st);
       let note;
       let changed = false;
 
       if (s.roll) {
-        if (!s.prob[underlying(s.probTick)]) {
+        if (!rolls(s.probPercent)) {
           st.notes[sub] = -1;
           note = -1;
         } else {
@@ -270,8 +242,11 @@
         note = quantize(st.notes[sub]);
       }
 
+      // the step's own chance is rolled on every pass, rolling or not
+      if (note >= 0 && !rolls(st.chance)) note = -1;
+
       playNote(note, stepMs() * s.noteLength);
-      emit('tick', { step: idx, sub, note, probTick: s.probTick });
+      emit('tick', { step: idx, sub, note });
       if (changed) emitState();
     }
 
@@ -289,7 +264,6 @@
 
     function resetPlayhead() {
       s.currentStep = -1;
-      s.probTick = -1;
       s.steps.forEach((st) => (st.cur = -1));
     }
 
@@ -301,9 +275,9 @@
           count: st.count,
           cur: st.cur,
           sel: st.sel,
+          chance: st.chance,
           notes: st.notes.map(quantize), // the UI only ever shows what will sound
         })),
-        probPercent: measuredProbPercent(),
         canUndo: undoStack.length > 0,
         ranges: s.ranges.map((r) => ({ ...r })),
         chord: chord() ? s.chord.slice() : [],
@@ -476,23 +450,13 @@
       },
 
       setProbPercent({ percent }) {
-        probPercent = clamp(percent, 0, 100);
-        applyProbPercent();
+        s.probPercent = clamp(percent, 0, 100);
       },
-      probPaint({ cell, on }) {
-        setProbCell(cell, !!on);
-        probPercent = measuredProbPercent();
-      },
-      probReseed() {
-        probOrder = shuffled(s.probDim * s.probDim);
-        applyProbPercent();
-      },
-      probDivision() {
-        probPercent = measuredProbPercent();
-        s.probDim = s.probDim === 8 ? 4 : s.probDim === 4 ? 2 : 8;
-        s.probTick = -1;
-        probOrder = [];
-        applyProbPercent();
+      setChance({ step, chance, undo }) {
+        const st = s.steps[step];
+        if (!st) return;
+        if (undo) pushUndo();
+        st.chance = clamp(Math.round(chance), 0, 100);
       },
 
       playPause() {

@@ -26,7 +26,7 @@
   --r: 6px;
   --bar-h: clamp(34px, 8vh, 48px);
   --lane-h: clamp(38px, 9.5vh, 68px);
-  --pads-h: clamp(60px, 21vh, 230px);
+  --pads-h: clamp(60px, min(21vh, 11vw), 230px);
   --actions-h: clamp(42px, 11.5vh, 92px);
   --range-h: clamp(48px, 11vh, 104px);
 }
@@ -66,7 +66,8 @@ button:focus-visible, input:focus-visible, select:focus-visible, [tabindex]:focu
   display: grid;
   grid-template-rows: var(--bar-h) minmax(0, 1fr) var(--range-h) var(--lane-h) var(--pads-h) var(--actions-h);
   gap: var(--gap);
-  padding-block: var(--gap);
+  padding-top: max(var(--gap), env(safe-area-inset-top, 0px));
+  padding-bottom: max(var(--gap), calc(env(safe-area-inset-bottom, 0px) - 12px));
   padding-left: max(16px, env(safe-area-inset-left, 0px));
   padding-right: max(16px, env(safe-area-inset-right, 0px));
 }
@@ -101,7 +102,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, [tabindex]:focu
 .tempo small { font-size: 10px; font-weight: 700; letter-spacing: 0.08em; color: var(--mute); }
 
 .chip {
-  height: 26px; padding: 0 10px; border-radius: 999px; border: 1.5px solid var(--line);
+  height: 26px; padding: 0 10px; border-radius: var(--r); border: 1.5px solid var(--line);
   font-size: 11.5px; font-weight: 600; white-space: nowrap; color: var(--mute); flex: none;
 }
 .chip.is-on { background: var(--cream); border-color: var(--cream); color: var(--on-colour); }
@@ -130,7 +131,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, [tabindex]:focu
   font-size: clamp(10px, 2.6vh, 14px); font-weight: 600; color: var(--on-colour);
   transition: background 0.12s, color 0.12s;
 }
-.key-label.is-active { background: #000; color: #fff; font-weight: 700; transition-duration: 0.05s; }
+.key-label.is-active { font-weight: 800; }  /* the key itself darkens (app.js) */
 
 /* ------------------------------------------------------------ range strip: a full-width keyboard of all 128 notes */
 .range-row { display: flex; align-items: stretch; gap: var(--gap); min-width: 0; }
@@ -164,57 +165,38 @@ button:focus-visible, input:focus-visible, select:focus-visible, [tabindex]:focu
 .chip.is-follow { background: var(--accent); border-color: var(--accent); color: var(--on-colour); }
 .chip.is-ignored { text-decoration: line-through; opacity: 0.5; }
 .range-handle {
-  position: absolute; top: 18%; bottom: 18%; width: 8px; margin-left: -4px;
+  position: absolute; top: 14%; bottom: 32%; width: 8px; margin-left: -4px; /* stops above the octave names */
   border-radius: 4px; background: var(--mute); pointer-events: none;
 }
 .range-handle.is-active { background: var(--ink); z-index: 1; }
 .range.is-dragging { cursor: grabbing; }
 .range-label { font-size: 11.5px; font-weight: 600; font-variant-numeric: tabular-nums; min-width: 4.8em; text-align: center; }
 
-/* ------------------------------------------------------------ side column: chance and sequence overview, kept small */
-/* One panel at a time behind a Chance / Steps switch, so the keys get the room */
+/* ------------------------------------------------------------ side column: sequence overview and Roll odds, kept small */
 .side { flex: none; display: flex; flex-direction: column; gap: var(--gap); min-height: 0; width: clamp(130px, 19vw, 230px); }
-.side-seg button { flex: 1; padding: 4px 6px; }
-.side .prob-panel { flex: 1 1 0; min-height: 0; width: auto; padding: 6px; gap: 4px; }
 .side .grid-panel { flex: 1 1 0; min-height: 0; display: flex; align-items: center; justify-content: center; container-type: size; }
-.side .seq-grid { width: min(100cqw, 100cqh); height: min(100cqw, 100cqh); gap: 2px; }
-.side-chance .side .grid-panel, .side-steps .side .prob-panel { display: none; }
-
-.prob-panel {
-  flex: none;
-  display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) auto; gap: 6px;
-  padding: 8px; border: 1.5px solid var(--line); border-radius: var(--r);
-}
-.panel-head { display: flex; align-items: baseline; justify-content: space-between; }
-.panel-head b { font-size: 13px; font-variant-numeric: tabular-nums; }
-.prob-box { min-height: 0; min-width: 0; container-type: size; display: flex; align-items: center; justify-content: center; }
-.prob-grid {
-  width: min(100cqw, 100cqh); height: min(100cqw, 100cqh);
-  display: grid; grid-template-columns: repeat(var(--dim, 8), 1fr); grid-template-rows: repeat(var(--dim, 8), 1fr);
-  touch-action: none; cursor: crosshair;
-}
-.prob-cell { display: flex; align-items: center; justify-content: center; }
-.prob-cell::before { content: ""; width: 62%; height: 62%; border-radius: 50%; background: var(--raise); transition: background 0.08s; }
-.prob-cell.is-on::before { background: var(--accent); }
-.prob-cell.is-tick::before { box-shadow: 0 0 0 2px var(--cream); }
-.prob-tools { display: flex; align-items: center; gap: 4px; }
-.prob-tools .slider { flex: 1; min-width: 0; }
+/* stretched to fill its column: a cell is one step, it does not need to be square */
+.side .seq-grid { width: 100%; height: 100%; gap: 2px; }
+.roll-odds { flex: none; display: flex; align-items: center; gap: 8px; }
+.roll-odds .slider { flex: 1; min-width: 0; }
+.roll-odds b { font-size: 13px; font-variant-numeric: tabular-nums; min-width: 2.8em; text-align: right; }
 
 .grid-panel { flex: none; }
 .seq-grid {
   position: relative; width: 100%; height: 100%;
-  display: grid; grid-template-columns: repeat(8, 1fr); grid-template-rows: repeat(8, 1fr); gap: 3px;
+  display: grid; grid-template-columns: repeat(8, 1fr); grid-template-rows: repeat(var(--rows, 8), 1fr); gap: 3px;
   touch-action: none;
 }
 .seq-cell { border-radius: 3px; background: var(--c, var(--rest)); opacity: 0.8; }
 .seq-cell.is-rest { background: var(--rest); }
-.seq-cell.is-ghost { background: none; border: 1px dashed var(--line); opacity: 1; }
+/* past the sequence length: a faint empty slot (a rest stays solid grey) */
+.seq-cell.is-ghost { background: rgba(255, 255, 255, 0.05); opacity: 1; }
 .seq-cell.is-selected { box-shadow: 0 0 0 2px var(--bg), 0 0 0 3.5px var(--cream); opacity: 1; z-index: 1; }
 .seq-cell.is-playing { background: var(--cream); opacity: 1; }
 .page-frame {
-  position: absolute; left: -5px; right: -5px; height: calc(12.5% + 1.4px); top: calc(var(--page, 0) * 12.5% + var(--page, 0) * 0.375px - 2px);
+  position: absolute; left: -5px; right: -5px; /* top and height follow the page's row (app.js) */
   border-left: 2px solid var(--ink); border-right: 2px solid var(--ink); border-radius: 3px; pointer-events: none;
-  transition: top 0.12s ease-out;
+  transition: top 0.12s ease-out, height 0.12s ease-out;
 }
 
 /* ------------------------------------------------------------ melody view (replaces the upper band's panels) */
@@ -237,8 +219,8 @@ button:focus-visible, input:focus-visible, select:focus-visible, [tabindex]:focu
 .slot.is-rest { background: var(--rest); }
 .slot.is-add { background: none; border: 1.5px dashed var(--line); color: var(--mute); cursor: pointer; }
 .slot.is-selected { box-shadow: inset 0 0 0 2.5px var(--cream), inset 0 0 0 4px var(--on-colour); }
-.slot.is-cur::after { content: ""; position: absolute; left: 50%; bottom: 4px; width: 6px; height: 6px; margin-left: -3px; border-radius: 50%; background: var(--on-colour); }
-.slot.is-rest.is-cur::after { background: var(--cream); }
+.slot { transition: opacity 0.1s; }
+.cycle:has(.is-cur) .slot:not(.is-cur):not(.is-add) { opacity: 0.5; }
 .slot-x {
   position: absolute; top: -6px; right: -6px; width: 20px; height: 20px; border-radius: 50%;
   background: var(--ink); color: var(--on-colour); display: none; align-items: center; justify-content: center; font-size: 9px; z-index: 2;
@@ -272,7 +254,14 @@ button:focus-visible, input:focus-visible, select:focus-visible, [tabindex]:focu
 .pad.is-playing { background: var(--cream); color: var(--on-colour); }
 .pad.is-dragging { transform: scale(1.05); z-index: 2; }
 .pad.is-dragging .pad-note { font-size: clamp(16px, 5.5vh, 28px); }
-.pips { position: absolute; left: 0; right: 0; bottom: 8px; display: flex; justify-content: center; gap: 3px; }
+/* cycle dots sit top right, clear of the note name and the chance bar */
+.pips { position: absolute; top: 8px; right: 8px; display: flex; gap: 3px; }
+/* chance bar along the bottom of a pad: its own touch zone, dragged sideways */
+.pad-chance { position: absolute; left: 0; right: 0; bottom: 0; height: 24px; padding: 0 10px; display: flex; align-items: center; cursor: ew-resize; touch-action: none; }
+.pad-chance b { flex: 1; height: 5px; border-radius: 3px; background: rgba(0, 0, 0, 0.12); position: relative; overflow: hidden; }
+.pad-chance i { position: absolute; left: 0; top: 0; bottom: 0; width: var(--chance, 100%); background: currentColor; opacity: 0.45; border-radius: 3px; }
+.pad.is-rest .pad-chance b { background: rgba(255, 255, 255, 0.1); }
+.pad.is-chancy:not(.is-playing) { background-image: repeating-linear-gradient(135deg, rgba(0, 0, 0, 0.09) 0 6px, transparent 6px 12px); }
 .pips i { width: 6px; height: 6px; border-radius: 50%; background: currentColor; opacity: 0.28; }
 .pips i.is-cur { opacity: 1; }
 
@@ -388,7 +377,6 @@ legend { padding: 14px 0 6px; font-size: 10px; font-weight: 700; letter-spacing:
   .icon-btn.small { width: 34px; height: 34px; font-size: 13px; }
   .range-octave { font-size: 11px; }
   .range-label { font-size: 13.5px; }
-  .panel-head b { font-size: 15px; }
   .slot { font-size: 15px; }
   #lane-step { font-size: 14px; }
   .lane-title { width: 64px; }
@@ -403,23 +391,22 @@ legend { padding: 14px 0 6px; font-size: 10px; font-weight: 700; letter-spacing:
   .tempo b { font-size: 20px; }
 }
 
-/* ------------------------------------------------------------ portrait: stack and scroll */
+/* ------------------------------------------------------------ portrait: one screen, scrolls only if it can't fit */
 @media (max-aspect-ratio: 1/1) {
   body { overflow-y: auto; }
-  .app { height: auto; min-height: 100%; grid-template-rows: auto; grid-auto-rows: auto; }
+  .app { height: auto; min-height: 100%; grid-template-rows: auto; grid-auto-rows: auto; align-content: space-between; }
   .bar { flex-wrap: wrap; }
-  .upper { flex-wrap: wrap; }
-  .scale-panel { flex: 1 0 100%; }
-  .keys-wrap { flex: none; height: 30vh; min-height: 140px; }
-  .roll-panel { flex: 1 0 100%; height: 46vh; min-height: 220px; }
-  .side { flex: 1 0 100%; width: auto; height: clamp(150px, 20vh, 230px); flex-direction: row; }
-  .side .prob-box { aspect-ratio: auto; }
-  .side .grid-panel { aspect-ratio: auto; align-self: stretch; }
+  .upper { flex-direction: column; }
+  .keys-wrap { flex: none; height: 21vh; min-height: 100px; }
+  /* the melody roll takes whatever height the rest leaves */
+  .view-melody .app { height: 100%; grid-template-rows: auto minmax(min-content, 1fr); }
+  .roll-panel { flex: 1 1 0; min-height: 200px; }
+  /* the overview stretches across the full width instead of sitting in a square */
+  .side { flex: none; width: auto; height: auto; }
+  .side .grid-panel { flex: none; height: clamp(90px, 11vh, 140px); container-type: normal; }
+  .side .seq-grid { width: 100%; height: 100%; }
   .range-row { height: 88px; }
-  .prob-panel { flex: 1; width: auto; min-width: 0; }
-  .prob-box { aspect-ratio: 1; }
   .upper { container-type: normal; }
-  .grid-panel { flex: 1; width: auto; height: auto; aspect-ratio: 1; min-width: 0; align-self: flex-start; }
   .lane { flex-wrap: wrap; }
   .cycle { flex: 1 0 100%; order: 3; height: 44px; }
   .lane-title { flex-direction: row; align-items: center; width: auto; gap: 8px; }
@@ -428,9 +415,55 @@ legend { padding: 14px 0 6px; font-size: 10px; font-weight: 700; letter-spacing:
   .pad { aspect-ratio: 1; max-width: 100%; }
   .pad-index { display: none; }
   .pad-note { font-size: 12px; }
-  .actions { grid-template-columns: repeat(5, minmax(0, 1fr)); grid-auto-rows: 52px; }
+  .actions { grid-template-columns: repeat(5, minmax(0, 1fr)); }
   .action-text { flex-direction: column; align-items: center; gap: 0; }
-  .actions { grid-auto-rows: 62px; }
+  .actions { grid-auto-rows: clamp(52px, 8vh, 96px); }
+}
+
+/* ------------------------------------------------------------ portrait: tighter header (iPad mini) */
+@media (max-aspect-ratio: 1/1) and (max-width: 820px) {
+  .logo { width: 1.05em; overflow: hidden; } /* the mark only */
+}
+
+/* ------------------------------------------------------------ phone portrait */
+@media (max-aspect-ratio: 1/1) and (max-width: 560px) {
+  /* header in two rows: logo, presets, menu / view, tempo, step size, transport */
+  .bar { flex-wrap: wrap; row-gap: 6px; }
+  .preset { flex: 1; }
+  .preset-name { flex: 1; max-width: none; justify-content: space-between; }
+  #menu-btn { order: 1; }
+  .bar-spacer { order: 2; flex-basis: 100%; height: 0; }
+  #view-seg, .tempo, #subdiv, .transport { order: 3; }
+  .tempo { margin-left: auto; }
+  /* range strip gets the full width, its buttons go in a row above it */
+  .range-row { flex-wrap: wrap; height: auto; }
+  .range { flex: 1 0 100%; order: 3; height: 64px; }
+  .range-side, .range-side:first-child { flex-direction: row; }
+  .range-side:last-child { display: flex; flex-direction: row; margin-left: auto; }
+  /* pads in two rows of four */
+  .pads { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+  .pad { aspect-ratio: 3 / 2; }
+  /* exactly one screen: the keys take what's left, shrinking first when space runs short */
+  .app { height: 100%; grid-template-rows: auto minmax(min-content, 1fr); }
+  .scale-panel { flex: 1 1 0; min-height: 0; }
+  .keys-wrap { flex: 1 1 auto; height: auto; max-height: 24vh; min-height: 90px; }
+  :root { --gap: 8px; }
+  .side .grid-panel { height: clamp(70px, 9.5vh, 100px); }
+  .actions { grid-auto-rows: 52px; }
+  .pad-note { font-size: 17px; }
+}
+
+/* ------------------------------------------------------------ phone landscape (short but not AUv3-compact) */
+@media (max-height: 500px) and (min-aspect-ratio: 1/1) {
+  /* range row: small stacked chips on the left, + and Chord side by side on the right */
+  .range-side:first-child { gap: 4px; }
+  .range-side .chip { height: 22px; padding: 0 9px; font-size: 11px; }
+  .range-side:last-child { display: flex; flex-direction: row; align-items: center; gap: 4px; }
+  .range-side:last-child .range-label { display: none; }
+  /* actions: words only, the hint under the label */
+  .action .icon { display: none; }
+  .action-text { flex-direction: column; align-items: center; gap: 0; }
+  .action-text b { font-size: 12px; }
 }
 
 @media (prefers-reduced-motion: reduce) {

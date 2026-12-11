@@ -58,7 +58,8 @@ TEST_CASE ("Snapshot describes a fresh sequence", "[bridge]") {
     REQUIRE (static_cast<int> (s["steps"][0]["notes"][0]) == ParamConstants::DEFAULT_NOTE);
     REQUIRE (s["scale"].size() == 12);
     REQUIRE (s["ranges"].size() == 1);
-    REQUIRE (s["prob"].size() == 64);
+    REQUIRE (static_cast<int> (s["steps"][0]["chance"]) == 100);
+    REQUIRE (static_cast<int> (s["probPercent"]) == 100);
     REQUIRE (s["colours"].size() == 12);
     REQUIRE (s["colours"][0].toString().startsWith ("#"));
     REQUIRE (s["colours"][0].toString().length() == 7);
@@ -304,18 +305,130 @@ TEST_CASE ("Transport and settings actions reach the engine", "[bridge]") {
     REQUIRE (f.snapshot()["colours"][4].toString() == "#123abc");
 }
 
-TEST_CASE ("Chance grid: percentage, painting and division", "[bridge][chance]") {
+TEST_CASE ("Per-step chance and Roll odds are set from the UI", "[bridge][chance]") {
     BridgeFixture f;
-    f.send ("setProbPercent", payload ({ { "percent", 50 } }));
-    REQUIRE (static_cast<int> (f.snapshot()["probPercent"]) == 50);
+    f.send ("setChance", payload ({ { "step", 3 }, { "chance", 40 }, { "undo", true } }));
+    REQUIRE (static_cast<int> (f.snapshot()["steps"][3]["chance"]) == 40);
+    REQUIRE (static_cast<int> (f.snapshot()["steps"][2]["chance"]) == 100);
 
-    f.send ("setProbPercent", payload ({ { "percent", 0 } }));
-    f.send ("probPaint", payload ({ { "cell", 9 }, { "on", true } }));
-    REQUIRE (static_cast<bool> (f.snapshot()["prob"][9]));
-    REQUIRE (static_cast<int> (f.snapshot()["probPercent"]) == 2);  // 1 of 64
+    // values are clamped; a bad step is ignored
+    f.send ("setChance", payload ({ { "step", 3 }, { "chance", 250 } }));
+    REQUIRE (static_cast<int> (f.snapshot()["steps"][3]["chance"]) == 100);
+    f.send ("setChance", payload ({ { "step", 3 }, { "chance", -5 } }));
+    REQUIRE (static_cast<int> (f.snapshot()["steps"][3]["chance"]) == 0);
+    f.send ("setChance", payload ({ { "step", 99 }, { "chance", 10 } }));
 
-    f.send ("probDivision");
-    REQUIRE (static_cast<int> (f.snapshot()["probDim"]) == 4);
+    // one undo point per drag: undo goes back to before the drag started
+    f.send ("undo");
+    REQUIRE (static_cast<int> (f.snapshot()["steps"][3]["chance"]) == 100);
+
+    f.send ("setProbPercent", payload ({ { "percent", 30 } }));
+    REQUIRE (static_cast<int> (f.snapshot()["probPercent"]) == 30);
+    f.send ("setProbPercent", payload ({ { "percent", 130 } }));
+    REQUIRE (static_cast<int> (f.snapshot()["probPercent"]) == 100);
+}
+
+TEST_CASE ("A step's chance is rolled every time it comes round", "[bridge][chance]") {
+    BridgeFixture f;
+    auto& state = f.state();
+    state.sequence().seedRandom (1234);
+    state.setLength (1);
+    state.setStepNote (0, 0, 60);
+    auto plays = [&] (int passes) {
+        int played = 0;
+        for (int i = 0; i < passes; ++i)
+            if (state.tick() >= 0) ++played;
+        return played;
+    };
+
+    SECTION ("100% always plays, 0% never does") {
+        REQUIRE (plays (200) == 200);
+        state.setStepChance (0, 0);
+        REQUIRE (plays (200) == 0);
+        REQUIRE (state.getLastPlayedNote() == -1);
+    }
+    SECTION ("50% plays about half the time, and a miss leaves the note in place") {
+        state.setStepChance (0, 50);
+        const int played = plays (1000);
+        REQUIRE (played > 400);
+        REQUIRE (played < 600);
+        REQUIRE (state.getStepNote (0, 0) == 60);
+    }
+    SECTION ("chance applies with Roll held too") {
+        state.setIsRandom (true);
+        state.setStepChance (0, 0);
+        REQUIRE (plays (100) == 0);
+    }
+}
+
+TEST_CASE ("Roll odds decide how many rolled steps get a note", "[bridge][chance]") {
+    BridgeFixture f;
+    auto& state = f.state();
+    state.sequence().seedRandom (99);
+    state.setLength (1);
+    state.setIsRandom (true);
+    auto notes = [&] (int passes) {
+        int got = 0;
+        for (int i = 0; i < passes; ++i) {
+            if (state.tick() >= 0) ++got;
+            state.applyPendingNoteWrites();
+        }
+        return got;
+    };
+
+    state.setRollPercent (100);
+    REQUIRE (notes (100) == 100);
+    state.setRollPercent (0);
+    REQUIRE (notes (100) == 0);
+    REQUIRE (state.getStepNote (0, 0) == -1); // Roll wrote a rest
+    state.setRollPercent (50);
+    const int got = notes (1000);
+    REQUIRE (got > 400);
+    REQUIRE (got < 600);
+}
+
+TEST_CASE ("Chance moves with its step and is reset by clearing", "[bridge][chance]") {
+    BridgeFixture f;
+    auto& state = f.state();
+    state.setLength (4);
+    for (int i = 0; i < 4; ++i) {
+        state.setStepNote (i, 0, 60 + i);
+        state.setStepChance (i, 10 + i);   // step i: note 60+i, chance 10+i
+    }
+
+    SECTION ("nudge") {
+        f.send ("nudge", payload ({ { "dir", 1 } }));
+        REQUIRE (state.getStepChance (0) == 13);
+        REQUIRE (state.getStepChance (1) == 10);
+        f.send ("nudge", payload ({ { "dir", -1 } }));
+        f.send ("nudge", payload ({ { "dir", -1 } }));
+        REQUIRE (state.getStepChance (0) == 11);
+        REQUIRE (state.getStepChance (3) == 10);
+    }
+    SECTION ("duplicate") {
+        f.send ("duplicate");
+        REQUIRE (state.getLength() == 8);
+        for (int i = 0; i < 4; ++i) REQUIRE (state.getStepChance (i + 4) == 10 + i);
+    }
+    SECTION ("shuffle keeps each step's chance with its notes") {
+        f.send ("shuffle");
+        for (int i = 0; i < 4; ++i)
+            REQUIRE (state.getStepChance (i) == 10 + (state.getStepNote (i, 0) - 60));
+    }
+    SECTION ("clear page and clear all reset chance; clearing one note keeps it") {
+        f.send ("clear", payload ({ { "scope", "step" } }));
+        REQUIRE (state.getStepChance (0) == 10);
+        f.send ("clear", payload ({ { "scope", "page" } }));
+        REQUIRE (state.getStepChance (2) == 100);
+        state.setStepChance (1, 5);
+        f.send ("clear", payload ({ { "scope", "all" } }));
+        REQUIRE (state.getStepChance (1) == 100);
+    }
+    SECTION ("undo restores chance") {
+        f.send ("shuffle");
+        f.send ("undo");
+        for (int i = 0; i < 4; ++i) REQUIRE (state.getStepChance (i) == 10 + i);
+    }
 }
 
 TEST_CASE ("MIDI learn maps a controller to a flat action button", "[bridge][learn]") {
@@ -857,14 +970,11 @@ TEST_CASE ("Old state with Bake range on loads with Bake on", "[bridge][bake][st
     REQUIRE (f.state().getBake());
 }
 
-// Reopening an AUv3 (or loading a session or preset) restores state into the processor;
-// the chance grid must come back at the size it was saved with, not the default 8x8.
-TEST_CASE ("The chance grid keeps its size and pattern through a state save and load", "[bridge][probability][state]") {
+// Reopening an AUv3 (or loading a session or preset) restores state into the processor.
+TEST_CASE ("Chance and Roll odds come back after a state save and load", "[bridge][chance][state]") {
     BridgeFixture f;
-    f.send ("probDivision");  // 8x8 -> 4x4
-    f.send ("setProbPercent", payload ({ { "percent", 50 } }));
-    const auto before = f.snapshot();
-    REQUIRE (static_cast<int> (before["probDim"]) == 4);
+    f.send ("setChance", payload ({ { "step", 5 }, { "chance", 35 } }));
+    f.send ("setProbPercent", payload ({ { "percent", 60 } }));
 
     juce::MemoryBlock saved;
     f.processor.getStateInformation (saved);
@@ -872,13 +982,29 @@ TEST_CASE ("The chance grid keeps its size and pattern through a state save and 
     BridgeFixture reopened;
     reopened.processor.setStateInformation (saved.getData(), static_cast<int> (saved.getSize()));
     const auto after = reopened.snapshot();
-    REQUIRE (static_cast<int> (after["probDim"]) == 4);
-    REQUIRE (static_cast<int> (after["probPercent"]) == static_cast<int> (before["probPercent"]));
-    for (int i = 0; i < 64; ++i) REQUIRE (static_cast<bool> (after["prob"][i]) == static_cast<bool> (before["prob"][i]));
+    REQUIRE (static_cast<int> (after["steps"][5]["chance"]) == 35);
+    REQUIRE (static_cast<int> (after["steps"][4]["chance"]) == 100);
+    REQUIRE (static_cast<int> (after["probPercent"]) == 60);
+}
 
-    // Changing the chance afterwards grows the restored pattern instead of replacing it
-    reopened.send ("setProbPercent", payload ({ { "percent", 75 } }));
-    const auto grown = reopened.snapshot();
-    for (int i = 0; i < 64; ++i)
-        if (static_cast<bool> (before["prob"][i])) REQUIRE (static_cast<bool> (grown["prob"][i]));
+// Sessions and presets saved before per-step chance had a chance grid that only mattered while
+// Roll was held. They must play the same: every step at 100%, the grid's density as Roll odds.
+TEST_CASE ("Old saves with a chance grid load with full chance and matching Roll odds", "[bridge][chance][state]") {
+    BridgeFixture f;
+    auto xml = f.processor.getStateAsXml();
+    auto* internal = xml->getChildByName (InternalState::IDs::ROOT_TYPE);
+    REQUIRE (internal != nullptr);
+    for (int i = 0; i < ParamConstants::MAX_STEPS; ++i) {
+        internal->removeAttribute (InternalState::IDs::stepChance (i));
+        internal->setAttribute (InternalState::IDs::playProbability (i), i < 16 ? 1 : 0);  // 16 of 64 cells on
+    }
+    internal->removeAttribute (InternalState::IDs::ROLL_PERCENT);
+    internal->setAttribute (InternalState::IDs::PROB_DIVISION_LEVEL, 0);
+
+    BridgeFixture loaded;
+    loaded.send ("setChance", payload ({ { "step", 2 }, { "chance", 10 } }));  // must not survive the load
+    loaded.processor.loadStateFromXml (*xml);
+    const auto s = loaded.snapshot();
+    for (int i = 0; i < ParamConstants::MAX_STEPS; ++i) REQUIRE (static_cast<int> (s["steps"][i]["chance"]) == 100);
+    REQUIRE (static_cast<int> (s["probPercent"]) == 25);
 }

@@ -13,7 +13,8 @@
  * - Step notes current index per step (64 values)
  * - Step modulation data (64 steps × 7 mods × 4 properties)
  * - Sequence metadata (current index, last prob index, view window start)
- * - Play probability array (64 bools)
+ * - Per-step chance (64 values, 0-100) and the Roll odds
+ * - Legacy chance grid (64 bools + division level), kept for the legacy JUCE editor
  * - Note colours (12 values)
  *
  * Benefits over APVTS for internal state:
@@ -74,7 +75,15 @@ public:
         static inline const juce::Identifier SEQ_VIEW_WINDOW_START {"seq_view_window_start"};
         static inline const juce::Identifier PROB_DIVISION_LEVEL {"prob_division_level"};
 
-        // Play probability: prob_X
+        // Chance (0-100) that a step plays each time it comes round: step_X_chance
+        static juce::Identifier stepChance(int stepIndex) {
+            return juce::Identifier("step_" + juce::String(stepIndex) + "_chance");
+        }
+
+        // While Roll is held: % of rolled steps that get a note rather than a rest
+        static inline const juce::Identifier ROLL_PERCENT {"roll_percent"};
+
+        // Legacy chance grid (legacy JUCE editor only; playback ignores it): prob_X
         static juce::Identifier playProbability(int index) {
             return juce::Identifier("prob_" + juce::String(index));
         }
@@ -150,7 +159,16 @@ public:
     void setViewWindowStart(int start);
 
     // ========================================
-    // PLAY PROBABILITY
+    // CHANCE
+    // ========================================
+    int getStepChance(int stepIndex) const;
+    void setStepChance(int stepIndex, int chance);
+
+    int getRollPercent() const;
+    void setRollPercent(int percent);
+
+    // ========================================
+    // LEGACY CHANCE GRID (legacy JUCE editor only)
     // ========================================
     bool getPlayProbability(int index) const;
     void setPlayProbability(int index, bool enabled);
@@ -185,6 +203,9 @@ private:
     void valueTreeParentChanged(juce::ValueTree&) override {}
 
     void notifyListeners();
+
+    /** Share of "on" cells in the legacy chance grid, in percent: what Roll used to fill. */
+    int legacyGridPercent() const;
 
     juce::ValueTree tree;
     juce::ListenerList<Listener> listeners;

@@ -82,7 +82,17 @@ public:
     void setViewWindowStart(int startIndex) { internalState.setViewWindowStart(startIndex); }
 
     // ========================================
-    // PLAY PROBABILITY (delegated through Sequence)
+    // CHANCE AND ROLL ODDS
+    // ========================================
+
+    int getStepChance(int stepIndex) const { return step(stepIndex).chance(); }
+    void setStepChance(int stepIndex, int chance) { step(stepIndex).setChance(chance); }
+    int getRollPercent() const { return seq.rollPercent(); }
+    void setRollPercent(int percent) { seq.setRollPercent(percent); }
+    int getLastPlayedNote() const { return seq.lastPlayedNote(); }
+
+    // ========================================
+    // LEGACY CHANCE GRID (legacy JUCE editor only; playback ignores it)
     // ========================================
 
     bool getPlayProbability(int index) const { return seq.playProbability(index); }

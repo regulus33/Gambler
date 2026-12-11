@@ -65,14 +65,14 @@ private:
     void pulseParam (const juce::String& paramId);
     void previewSelected (int noteOverride = -1);
     void clearAll();
-    void paintProbabilityCell (int cell, bool on);
     void loadPreset (const juce::String& name);
     void cyclePreset (int direction);
 
-    // undo: step notes + sequence length, captured before each destructive edit
+    // undo: step notes, chance + sequence length, captured before each destructive edit
     struct StepData {
         std::array<int, ParamConstants::MAX_SUBSTEPS> notes {};
         int count = 1;
+        int chance = 100;
     };
     struct UndoEntry {
         int length = 0;
