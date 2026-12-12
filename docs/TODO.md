@@ -10,7 +10,13 @@ Working list for the next updates. Talk each item through before building it.
 ## Planned
 
 - [ ] **Ratchet (parked 2026-12-11).** Idea was a per-step burst of up to 8 fast notes played every time the step comes round. Parked: a fast step size (1/32) with longer sequences covers most of it. Revisit only if mixing speeds inside one sequence turns out to matter.
-- [ ] **Built-in synth (vector synthesis).** Morph between sine, triangle, saw and square, for example with an XY pad that blends the four waves. Envelope sweeping a ladder low-pass filter, plus a wide stereo reverb and delay. Build it in the standalone first. Later, ship it as a second AUv3 (an instrument) next to the existing MIDI one, with a new bundle ID and plugin code. Keep `Gmbl` unchanged.
+- [ ] **Built-in synth.** Mirrors the user's Drambo stack. Standalone first; later a second AUv3 (an instrument, new bundle ID and plugin code, keep `Gmbl` unchanged). Only MIT-style code: no GPL (Surge, most VCV ports) in an App Store build.
+  - **Voice:** two complex oscillators (Plaits-based, MIT; credit in the licences screen, no Mutable Instruments or module names anywhere). Each has model, harmonics, timbre, morph, level; osc 2 adds octave (−24…+24) and fine tune. Check the speech model's word data origin; drop that model if unclear. Plaits runs at 48 kHz, so resample or retune at other rates.
+  - **Filter:** low-pass ladder with drive and a filter ADSR (± amount). Pick by ear from an A/B: JUCE `LadderFilter` (baseline), Faust ladders (`moog_vcf` is MIT-style; check `moogLadder`/`diodeLadder` licences), or our own zero-delay-feedback ladder (Zavalishin). Target: buttery, bassy, like Drambo's Analog Filter.
+  - **Amp:** its own ADSR. Modes: mono (default), legato, overlap (notes ring under the next, switchable). Legato is lockable later.
+  - **Effects:** tempo-synced delay; stereo widener (0–200 ms delay on L or R); huge wide reverb (Stars of the Lid). Reverb A/B by ear: CloudSeed core (MIT) vs Airwindows Galactic (MIT).
+  - **Parameter-lock lane** (after the engine and UI work): its own row in the Synth tab with its own length and its own Roll. Pick which parameters it may change, each with a min–max range; Roll gives every step random values in range, kept until the next roll. Per-step glide (0 = jump, 100% = slide across the step). Targets are synth parameters or MIDI CCs, so it also drives external synths. Decide then: build on or retire the dormant per-step CC/velocity slots (`step_X_mod_Y_*`, only the legacy editor exposes them).
+  - **Chunks:** (1) engine core with the JUCE ladder as a stand-in, wired to the sequencer, audio out on iOS, rough controls, CPU check (4 voices × 2 oscillators + reverb); (2) filter shoot-out; (3) delay, widener, reverb shoot-out; (4) Synth tab in the web UI, settings saved in presets; (5) parameter-lock lane; (6) AUv3 instrument.
 
 ## Stretch goal (no date)
 
