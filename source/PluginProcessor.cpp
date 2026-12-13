@@ -234,6 +234,8 @@ void PluginProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Midi
     // The built-in synth plays exactly what Gambler sends out this block.
     if (synth && buffer.getNumChannels() > 0) {
         synthParams->read (synthSettings);
+        const double dawBpm = computeCurrentDawBpm(); // 0 unless synced to a host that reports one
+        synthSettings.bpm = dawBpm > 0.0 ? dawBpm : clock.getBpm();
         synth->process (synthSettings, buffer, midiMessages);
     }
 }

@@ -214,6 +214,7 @@ include(Assets)
 
 # The synth's oscillator code (third_party/mutable)
 include(Plaits)
+include(CloudSeed)
 
 # MacOS only: Cleans up folder and target organization on Xcode.
 include(XcodePrettify)
@@ -259,6 +260,7 @@ target_link_libraries(SharedCode
     INTERFACE
     Assets
     plaits
+    cloudseed
     melatonin_inspector
     juce_audio_utils
     juce_audio_processors

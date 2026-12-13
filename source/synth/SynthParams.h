@@ -29,6 +29,23 @@ namespace SynthParams {
         // Envelope stages: fenv_a/d/s/r (filter) and aenv_a/d/s/r (amp).
         inline const char* const FILTER_ENV[4] = { "fenv_a", "fenv_d", "fenv_s", "fenv_r" };
         inline const char* const AMP_ENV[4] = { "aenv_a", "aenv_d", "aenv_s", "aenv_r" };
+
+        // Effects: delay -> widener -> reverb.
+        inline const juce::String DELAY_TIME = "dly_time";
+        inline const juce::String DELAY_FEEDBACK = "dly_feedback";
+        inline const juce::String DELAY_TONE = "dly_tone";
+        inline const juce::String DELAY_STYLE = "dly_style";
+        inline const juce::String DELAY_MIX = "dly_mix";
+        inline const juce::String WIDEN_OFFSET = "wide_offset";
+        inline const juce::String WIDEN_MIX = "wide_mix";
+        inline const juce::String REVERB_TYPE = "rev_type";
+        inline const juce::String REVERB_SIZE = "rev_size";
+        inline const juce::String REVERB_DECAY = "rev_decay";
+        inline const juce::String REVERB_TONE = "rev_tone";
+        inline const juce::String REVERB_MOD = "rev_mod";
+        inline const juce::String REVERB_PREDELAY = "rev_predelay";
+        inline const juce::String REVERB_LOWCUT = "rev_lowcut";
+        inline const juce::String REVERB_MIX = "rev_mix";
     }
 
     constexpr int kNumOscillators = 2;
@@ -46,6 +63,20 @@ namespace SynthParams {
         return names;
     }
     constexpr int kDefaultModel = 8; // Virtual analog
+
+    // Delay times as note values, and their length in quarter notes.
+    inline const juce::StringArray& delayDivisionNames() {
+        static const juce::StringArray names { "1/32", "1/16T", "1/16", "1/16D", "1/8T", "1/8",
+                                               "1/8D", "1/4T", "1/4", "1/4D", "1/2", "1/2D" };
+        return names;
+    }
+    constexpr float kDelayDivisionBeats[] = { 0.125f, 1.0f / 6.0f, 0.25f, 0.375f, 1.0f / 3.0f, 0.5f,
+                                              0.75f, 2.0f / 3.0f, 1.0f, 1.5f, 2.0f, 3.0f };
+    constexpr int kDefaultDelayDivision = 6; // 1/8D
+
+    enum class DelayStyle { Stereo = 0, PingPong = 1 };
+    // Temporary while the two reverbs are compared by ear (docs/TODO.md, chunk 3).
+    enum class ReverbType { A = 0, B = 1 };
 
     struct Adsr {
         float attack = 0.005f, decay = 0.3f, sustain = 0.7f, release = 0.4f; // seconds, sustain 0..1
@@ -67,6 +98,18 @@ namespace SynthParams {
         float cutoff = 1200.0f, resonance = 0.2f, drive = 1.5f, envAmount = 0.4f; // Hz, 0..1, 1..10, -1..1
         Adsr filterEnv { 0.005f, 0.4f, 0.3f, 0.4f };
         Adsr ampEnv {};
+
+        struct Fx {
+            int delayDivision = kDefaultDelayDivision;
+            float delayFeedback = 0.4f, delayTone = 0.6f, delayMix = 0.0f; // 0..0.95, 0..1, 0..1
+            DelayStyle delayStyle = DelayStyle::Stereo;
+            float widenMs = 0.0f, widenMix = 1.0f;                           // -200..200 (- = left), 0..1
+            ReverbType reverbType = ReverbType::A;
+            float reverbSize = 0.7f, reverbDecay = 0.7f, reverbTone = 0.5f, reverbMod = 0.4f; // 0..1
+            float reverbPredelayMs = 20.0f, reverbLowCut = 120.0f, reverbMix = 0.3f;         // ms, Hz, 0..1
+        } fx;
+
+        double bpm = 120.0; // not a parameter: the processor fills in Gambler's tempo every block
     };
 
     // Adds the synth's parameters to a layout (the standalone's only).
@@ -117,11 +160,31 @@ namespace SynthParams {
 
         addEnv ("Filter env", ID::FILTER_ENV, d.filterEnv);
         addEnv ("Amp env", ID::AMP_ENV, d.ampEnv);
+
+        const auto& f = d.fx;
+        layout.add (std::make_unique<AudioParameterChoice> (ParameterID { ID::DELAY_TIME, v }, "Delay time",
+                                                            delayDivisionNames(), f.delayDivision));
+        addFloat (ID::DELAY_FEEDBACK, "Delay feedback", { 0.0f, 0.95f }, f.delayFeedback);
+        addFloat (ID::DELAY_TONE, "Delay tone", { 0.0f, 1.0f }, f.delayTone);
+        layout.add (std::make_unique<AudioParameterChoice> (ParameterID { ID::DELAY_STYLE, v }, "Delay style",
+                                                            StringArray { "Stereo", "Ping-pong" }, 0));
+        addFloat (ID::DELAY_MIX, "Delay mix", { 0.0f, 1.0f }, f.delayMix);
+        addFloat (ID::WIDEN_OFFSET, "Widener offset", { -200.0f, 200.0f, 0.1f }, f.widenMs);
+        addFloat (ID::WIDEN_MIX, "Widener mix", { 0.0f, 1.0f }, f.widenMix);
+        layout.add (std::make_unique<AudioParameterChoice> (ParameterID { ID::REVERB_TYPE, v }, "Reverb type",
+                                                            StringArray { "A", "B" }, 0));
+        addFloat (ID::REVERB_SIZE, "Reverb size", { 0.0f, 1.0f }, f.reverbSize);
+        addFloat (ID::REVERB_DECAY, "Reverb decay", { 0.0f, 1.0f }, f.reverbDecay);
+        addFloat (ID::REVERB_TONE, "Reverb tone", { 0.0f, 1.0f }, f.reverbTone);
+        addFloat (ID::REVERB_MOD, "Reverb modulation", { 0.0f, 1.0f }, f.reverbMod);
+        addFloat (ID::REVERB_PREDELAY, "Reverb pre-delay", skewed (0.0f, 500.0f, 80.0f), f.reverbPredelayMs);
+        addFloat (ID::REVERB_LOWCUT, "Reverb low cut", skewed (20.0f, 1000.0f, 150.0f), f.reverbLowCut);
+        addFloat (ID::REVERB_MIX, "Reverb mix", { 0.0f, 1.0f }, f.reverbMix);
     }
 
     // How the UI lists the parameters: group, parameter ID, short label and display unit.
     // Units: "choice", "db", "pct" (0..1 shown as %), "int", "cents", "hz", "x" (drive), "s" (time),
-    // "bipolar" (-1..1 shown as ±%).
+    // "bipolar" (-1..1 shown as ±%), "ms", "side" (-200..200 ms: left when negative, right when positive).
     struct UiEntry { juce::String group, id, label, unit; };
     inline const std::vector<UiEntry>& uiLayout() {
         static const std::vector<UiEntry> entries = [] {
@@ -149,6 +212,21 @@ namespace SynthParams {
                 e.push_back ({ "Filter envelope", ID::FILTER_ENV[k], stages[k], k == 2 ? "pct" : "s" });
             for (int k = 0; k < 4; ++k)
                 e.push_back ({ "Amp envelope", ID::AMP_ENV[k], stages[k], k == 2 ? "pct" : "s" });
+            e.push_back ({ "Delay", ID::DELAY_TIME, "Time", "choice" });
+            e.push_back ({ "Delay", ID::DELAY_FEEDBACK, "Feedback", "pct" });
+            e.push_back ({ "Delay", ID::DELAY_TONE, "Tone", "pct" });
+            e.push_back ({ "Delay", ID::DELAY_STYLE, "Style", "choice" });
+            e.push_back ({ "Delay", ID::DELAY_MIX, "Mix", "pct" });
+            e.push_back ({ "Widener", ID::WIDEN_OFFSET, "Offset", "side" });
+            e.push_back ({ "Widener", ID::WIDEN_MIX, "Mix", "pct" });
+            e.push_back ({ "Reverb", ID::REVERB_TYPE, "A/B", "choice" });
+            e.push_back ({ "Reverb", ID::REVERB_SIZE, "Size", "pct" });
+            e.push_back ({ "Reverb", ID::REVERB_DECAY, "Decay", "pct" });
+            e.push_back ({ "Reverb", ID::REVERB_TONE, "Tone", "pct" });
+            e.push_back ({ "Reverb", ID::REVERB_MOD, "Modulation", "pct" });
+            e.push_back ({ "Reverb", ID::REVERB_PREDELAY, "Pre-delay", "ms" });
+            e.push_back ({ "Reverb", ID::REVERB_LOWCUT, "Low cut", "hz" });
+            e.push_back ({ "Reverb", ID::REVERB_MIX, "Mix", "pct" });
             return e;
         }();
         return entries;
@@ -163,6 +241,11 @@ namespace SynthParams {
         if (unit == "cents") return (v > 0.0f ? "+" : "") + String (juce::roundToInt (v)) + " ct";
         if (unit == "hz") return v >= 1000.0f ? String (v / 1000.0f, 2) + " kHz" : String (juce::roundToInt (v)) + " Hz";
         if (unit == "x") return String (v, 1) + "x";
+        if (unit == "ms") return String (juce::roundToInt (v)) + " ms";
+        if (unit == "side") {
+            const int ms = juce::roundToInt (std::abs (v));
+            return ms == 0 ? String ("Off") : (v < 0.0f ? "L " : "R ") + String (ms) + " ms";
+        }
         if (unit == "s") return v < 1.0f ? String (juce::roundToInt (v * 1000.0f)) + " ms" : String (v, 2) + " s";
         return String (v);
     }
@@ -192,6 +275,10 @@ namespace SynthParams {
             auto env = [&] (const char* const* ids) { return EnvPtrs { p (ids[0]), p (ids[1]), p (ids[2]), p (ids[3]) }; };
             fenv = env (ID::FILTER_ENV);
             aenv = env (ID::AMP_ENV);
+            fx = { p (ID::DELAY_TIME), p (ID::DELAY_FEEDBACK), p (ID::DELAY_TONE), p (ID::DELAY_STYLE),
+                   p (ID::DELAY_MIX), p (ID::WIDEN_OFFSET), p (ID::WIDEN_MIX), p (ID::REVERB_TYPE),
+                   p (ID::REVERB_SIZE), p (ID::REVERB_DECAY), p (ID::REVERB_TONE), p (ID::REVERB_MOD),
+                   p (ID::REVERB_PREDELAY), p (ID::REVERB_LOWCUT), p (ID::REVERB_MIX) };
         }
 
         bool valid() const noexcept { return on != nullptr; }
@@ -219,6 +306,23 @@ namespace SynthParams {
             s.envAmount = envAmount->load();
             s.filterEnv = fenv.read();
             s.ampEnv = aenv.read();
+
+            auto& f = s.fx;
+            f.delayDivision = juce::jlimit (0, delayDivisionNames().size() - 1, (int) std::lround (fx.delayTime->load()));
+            f.delayFeedback = fx.delayFeedback->load();
+            f.delayTone = fx.delayTone->load();
+            f.delayStyle = fx.delayStyle->load() > 0.5f ? DelayStyle::PingPong : DelayStyle::Stereo;
+            f.delayMix = fx.delayMix->load();
+            f.widenMs = fx.widenOffset->load();
+            f.widenMix = fx.widenMix->load();
+            f.reverbType = fx.reverbType->load() > 0.5f ? ReverbType::B : ReverbType::A;
+            f.reverbSize = fx.reverbSize->load();
+            f.reverbDecay = fx.reverbDecay->load();
+            f.reverbTone = fx.reverbTone->load();
+            f.reverbMod = fx.reverbMod->load();
+            f.reverbPredelayMs = fx.reverbPredelay->load();
+            f.reverbLowCut = fx.reverbLowCut->load();
+            f.reverbMix = fx.reverbMix->load();
         }
 
     private:
@@ -231,5 +335,9 @@ namespace SynthParams {
         P on = nullptr, mode = nullptr, volume = nullptr, cutoff = nullptr, resonance = nullptr, drive = nullptr, envAmount = nullptr;
         std::array<OscPtrs, kNumOscillators> osc {};
         EnvPtrs fenv {}, aenv {};
+        struct FxPtrs {
+            P delayTime, delayFeedback, delayTone, delayStyle, delayMix, widenOffset, widenMix, reverbType,
+              reverbSize, reverbDecay, reverbTone, reverbMod, reverbPredelay, reverbLowCut, reverbMix;
+        } fx {};
     };
 }

@@ -1,6 +1,6 @@
 #include "SynthEngine.h"
 
-SynthEngine::SynthEngine() {
+SynthEngine::SynthEngine() : fx (std::make_unique<SynthFx>()) {
     prepare (kInternalRate, 512);
 }
 
@@ -11,15 +11,19 @@ void SynthEngine::prepare (double deviceSampleRate, int maxBlockSize) {
 
     // Enough room for one device block's worth of internal samples plus a block of slack.
     const int maxInternal = (int) std::ceil ((double) juce::jmax (1, maxBlockSize) * ratio) + 4 * kBlockSize;
-    fifo.assign ((size_t) maxInternal + kBlockSize, 0.0f);
-    resampled.assign ((size_t) juce::jmax (1, maxBlockSize), 0.0f);
+    fifoL.assign ((size_t) maxInternal + kBlockSize, 0.0f);
+    fifoR.assign ((size_t) maxInternal + kBlockSize, 0.0f);
+    resampledL.assign ((size_t) juce::jmax (1, maxBlockSize), 0.0f);
+    resampledR.assign ((size_t) juce::jmax (1, maxBlockSize), 0.0f);
     for (auto& v : voices) v.prepare();
     reset();
 }
 
 void SynthEngine::reset() {
     for (auto& v : voices) v.reset();
-    interpolator.reset();
+    fx->reset();
+    interpolatorL.reset();
+    interpolatorR.reset();
     fifoCount = 0;
 }
 
@@ -78,17 +82,30 @@ void SynthEngine::handle (const juce::MidiMessage& m) noexcept {
     else if (m.isAllNotesOff() || m.isAllSoundOff()) allNotesOff();
 }
 
-void SynthEngine::renderInternal (const SynthParams::SynthSettings& s, float* out) noexcept {
-    std::fill (out, out + kBlockSize, 0.0f);
-    for (auto& v : voices) v.render (s, out);
-    for (int i = 0; i < kBlockSize; ++i) out[i] *= s.volume;
+void SynthEngine::renderInternal (const SynthParams::SynthSettings& s, int offset) noexcept {
+    float mono[kBlockSize] {};
+    for (auto& v : voices) v.render (s, mono);
+    for (float& x : mono) x *= s.volume;
+    fx->process (s, mono, fifoL.data() + offset, fifoR.data() + offset, kBlockSize);
+}
+
+void SynthEngine::addToOutput (juce::AudioBuffer<float>& buffer, int start, const float* l, const float* r,
+                               int count) noexcept {
+    const int channels = buffer.getNumChannels();
+    if (channels == 1) {
+        buffer.addFrom (0, start, l, count, 0.5f);
+        buffer.addFrom (0, start, r, count, 0.5f);
+        return;
+    }
+    for (int ch = 0; ch < channels; ++ch)
+        buffer.addFrom (ch, start, ch % 2 == 0 ? l : r, count);
 }
 
 void SynthEngine::process (const SynthParams::SynthSettings& s, juce::AudioBuffer<float>& buffer,
                            const juce::MidiBuffer& midi) noexcept {
     const int numSamples = buffer.getNumSamples();
     if (numSamples <= 0 || buffer.getNumChannels() == 0) return;
-    juce::ScopedNoDenormals noDenormals; // filter and envelope tails decay into denormals otherwise
+    juce::ScopedNoDenormals noDenormals; // filter, envelope and reverb tails decay into denormals otherwise
 
     if (s.mode != mode) {
         // a different mode: let the old notes go rather than leave a voice hanging
@@ -96,34 +113,30 @@ void SynthEngine::process (const SynthParams::SynthSettings& s, juce::AudioBuffe
         mode = s.mode;
     }
     if (!s.on) {
-        if (activeVoices() > 0 || fifoCount > 0) reset();
+        // Off: silence, and nothing left over (voices, echoes, reverb) for when it's switched on.
+        if (wasOn) reset();
+        wasOn = false;
         return;
     }
+    wasOn = true;
     for (auto& v : voices) v.setEnvelopes (s);
-
-    auto addToOutput = [&] (int start, const float* src, int count) {
-        for (int ch = 0; ch < buffer.getNumChannels(); ++ch)
-            buffer.addFrom (ch, start, src, count);
-    };
 
     auto events = midi.begin();
     const auto end = midi.end();
 
     if (!resampling) {
         // 48 kHz device: render straight into the output, events to the nearest 12-sample block.
-        float block[kBlockSize];
         for (int pos = 0; pos < numSamples;) {
             for (; events != end && (*events).samplePosition < pos + kBlockSize; ++events)
                 handle ((*events).getMessage());
             if (fifoCount == 0) {
-                renderInternal (s, fifo.data());
+                renderInternal (s, 0);
                 fifoCount = kBlockSize;
             }
-            // fifo holds what's left of the last rendered block (blocks don't align with devices)
+            // the fifo holds what's left of the last rendered block (blocks don't align with devices)
             const int take = juce::jmin (fifoCount, numSamples - pos);
             const int offset = kBlockSize - fifoCount;
-            std::copy (fifo.data() + offset, fifo.data() + offset + take, block);
-            addToOutput (pos, block, take);
+            addToOutput (buffer, pos, fifoL.data() + offset, fifoR.data() + offset, take);
             fifoCount -= take;
             pos += take;
         }
@@ -136,19 +149,21 @@ void SynthEngine::process (const SynthParams::SynthSettings& s, juce::AudioBuffe
     // or so early or late: well under a millisecond).
     const int needed = (int) std::ceil ((double) numSamples * ratio) + 2;
     int rendered = 0;
-    while (fifoCount < needed && fifoCount + kBlockSize <= (int) fifo.size()) {
+    while (fifoCount < needed && fifoCount + kBlockSize <= (int) fifoL.size()) {
         const double devicePos = (double) rendered / ratio;
         for (; events != end && (*events).samplePosition <= devicePos; ++events)
             handle ((*events).getMessage());
-        renderInternal (s, fifo.data() + fifoCount);
+        renderInternal (s, fifoCount);
         fifoCount += kBlockSize;
         rendered += kBlockSize;
     }
     for (; events != end; ++events) handle ((*events).getMessage());
 
-    const int used = interpolator.process (ratio, fifo.data(), resampled.data(), numSamples);
-    addToOutput (0, resampled.data(), numSamples);
+    const int used = interpolatorL.process (ratio, fifoL.data(), resampledL.data(), numSamples);
+    interpolatorR.process (ratio, fifoR.data(), resampledR.data(), numSamples);
+    addToOutput (buffer, 0, resampledL.data(), resampledR.data(), numSamples);
     const int left = juce::jmax (0, fifoCount - used);
-    std::copy (fifo.data() + used, fifo.data() + used + left, fifo.data());
+    std::copy (fifoL.data() + used, fifoL.data() + used + left, fifoL.data());
+    std::copy (fifoR.data() + used, fifoR.data() + used + left, fifoR.data());
     fifoCount = left;
 }

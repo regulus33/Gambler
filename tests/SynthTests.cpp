@@ -33,7 +33,40 @@ namespace {
         s.envAmount = 0.0f;
         s.ampEnv = { 0.001f, 0.01f, 1.0f, 0.02f };
         s.filterEnv = { 0.001f, 0.01f, 1.0f, 0.02f };
+        s.fx.delayMix = 0.0f; // effects out of the way: the voice tests measure the voice
+        s.fx.widenMs = 0.0f;
+        s.fx.reverbMix = 0.0f;
         return s;
+    }
+
+    // Runs the effects over a mono signal in the engine's 12-sample blocks.
+    struct FxRun { std::vector<float> l, r; };
+    FxRun runFx (SynthFx& fx, const SynthSettings& s, const std::vector<float>& mono) {
+        FxRun out { std::vector<float> (mono.size()), std::vector<float> (mono.size()) };
+        for (size_t i = 0; i < mono.size(); i += 12) {
+            const int n = (int) std::min<size_t> (12, mono.size() - i);
+            fx.process (s, mono.data() + i, out.l.data() + i, out.r.data() + i, n);
+        }
+        return out;
+    }
+
+    std::vector<float> impulse (double seconds) {
+        std::vector<float> x ((size_t) (seconds * 48000.0), 0.0f);
+        x[0] = 1.0f;
+        return x;
+    }
+
+    size_t peakIndex (const std::vector<float>& x, size_t from = 0) {
+        size_t best = from;
+        for (size_t i = from; i < x.size(); ++i)
+            if (std::abs (x[i]) > std::abs (x[best])) best = i;
+        return best;
+    }
+
+    float peak (const std::vector<float>& x) {
+        float m = 0.0f;
+        for (float v : x) m = std::max (m, std::abs (v));
+        return m;
     }
 
     // Drives an engine block by block; notes go in at the start of the next block.
@@ -492,6 +525,201 @@ TEST_CASE ("The standalone plays the synth through JUCE's audio player", "[synth
 
 // CPU use, worst case: four voices held, both oscillators on. Run with a Release build:
 //   ./Tests "[.synth-cpu]"
+TEST_CASE ("The delay's echoes land exactly on the beat", "[synth][fx]") {
+    auto s = plainSettings();
+    s.fx.delayMix = 1.0f; // echoes only
+    s.fx.delayFeedback = 0.0f;
+    s.fx.delayTone = 1.0f;
+
+    struct Case { double bpm; int division; };
+    for (const auto c : { Case { 120.0, 5 }, Case { 90.0, 8 }, Case { 137.0, 6 }, Case { 60.0, 4 } }) {
+        CAPTURE (c.bpm, SynthParams::delayDivisionNames()[c.division]);
+        SynthFx fx;
+        s.bpm = c.bpm;
+        s.fx.delayDivision = c.division;
+        const auto out = runFx (fx, s, impulse (2.5));
+        const double expected = SynthParams::kDelayDivisionBeats[c.division] * 60.0 / c.bpm * 48000.0;
+        REQUIRE (std::abs ((double) peakIndex (out.l) - expected) <= 1.0);
+        REQUIRE (std::abs ((double) peakIndex (out.r) - expected) <= 1.0);
+    }
+}
+
+TEST_CASE ("Ping-pong echoes alternate left and right", "[synth][fx]") {
+    auto s = plainSettings();
+    s.fx.delayMix = 1.0f;
+    s.fx.delayFeedback = 0.8f;
+    s.fx.delayTone = 1.0f;
+    s.fx.delayStyle = SynthParams::DelayStyle::PingPong;
+    s.fx.delayDivision = 5; // 1/8 at 120: 12000 samples
+    s.bpm = 120.0;
+    SynthFx fx;
+    const auto out = runFx (fx, s, impulse (1.0));
+    REQUIRE (peakIndex (out.l) == 12000);
+    REQUIRE (std::abs (out.r[12000]) < 1.0e-6f);
+    REQUIRE (peakIndex (out.r) == 24000);
+    REQUIRE (std::abs (out.l[24000]) < 0.05f * std::abs (out.r[24000]));
+    REQUIRE (std::abs (out.l[36000]) > 0.5f * std::abs (out.r[24000])); // and back to the left
+}
+
+TEST_CASE ("The widener delays the side it's turned towards", "[synth][fx]") {
+    auto s = plainSettings();
+    SynthFx fx;
+    s.fx.widenMix = 1.0f;
+
+    SECTION ("right") {
+        s.fx.widenMs = 10.0f;
+        const auto out = runFx (fx, s, impulse (0.5));
+        REQUIRE (peakIndex (out.l) == 0);
+        REQUIRE (peakIndex (out.r) == 480);
+    }
+    SECTION ("left, the full 200 ms") {
+        s.fx.widenMs = -200.0f;
+        const auto out = runFx (fx, s, impulse (0.5));
+        REQUIRE (peakIndex (out.l) == 9600);
+        REQUIRE (peakIndex (out.r) == 0);
+    }
+    SECTION ("centre: no change") {
+        s.fx.widenMs = 0.0f;
+        const auto out = runFx (fx, s, impulse (0.5));
+        REQUIRE (out.l == out.r);
+        REQUIRE (out.l[0] == 1.0f);
+    }
+}
+
+TEST_CASE ("Both reverbs ring out wide, stay bounded at their maximum and keep silence silent", "[synth][fx]") {
+    for (auto type : { SynthParams::ReverbType::A, SynthParams::ReverbType::B }) {
+        CAPTURE ((int) type);
+        auto s = plainSettings();
+        s.fx.reverbType = type;
+        s.fx.reverbMix = 1.0f; // reverb only
+
+        SECTION ("silence in, silence out") {
+            SynthFx fx;
+            const auto out = runFx (fx, s, std::vector<float> (48000, 0.0f));
+            REQUIRE (peak (out.l) == 0.0f);
+            REQUIRE (peak (out.r) == 0.0f);
+        }
+
+        SECTION ("a tail that keeps going, and different on each side") {
+            SynthFx fx;
+            const auto out = runFx (fx, s, impulse (3.0));
+            const size_t second = 48000;
+            REQUIRE (rms (out.l, second, 2 * second) > 1.0e-4f);
+            REQUIRE (rms (out.r, second, 2 * second) > 1.0e-4f);
+            double diff = 0.0;
+            for (size_t i = second; i < 2 * second; ++i) diff += std::abs (out.l[i] - out.r[i]);
+            REQUIRE (diff / (double) second > 1.0e-5);
+        }
+
+        SECTION ("everything at maximum with loud noise going in stays finite and bounded") {
+            s.fx.reverbSize = s.fx.reverbDecay = s.fx.reverbTone = s.fx.reverbMod = 1.0f;
+            s.fx.delayMix = 0.5f;
+            s.fx.delayFeedback = 0.95f;
+            s.fx.delayTone = 1.0f;
+            s.fx.widenMs = 30.0f;
+            SynthFx fx;
+            juce::Random random (1);
+            std::vector<float> in (48000 * 20, 0.0f);
+            for (size_t i = 0; i < 48000 * 5; ++i) in[i] = random.nextFloat() * 2.0f - 1.0f;
+            const auto out = runFx (fx, s, in);
+            for (size_t i = 0; i < in.size(); ++i) REQUIRE ((std::isfinite (out.l[i]) && std::isfinite (out.r[i])));
+            CHECK (peak (out.l) < 8.0f);
+            CHECK (peak (out.r) < 8.0f);
+        }
+    }
+}
+
+TEST_CASE ("Turning reverb Size while it rings glides without clicks", "[synth][fx]") {
+    // A click is a burst of high frequencies. Ring each reverb with a low sine (a smooth, dark
+    // tail), move Size in big steps (the worst a knob can do), and compare the peak of a steep
+    // high-pass (the 4th difference, +24 dB/octave) with the steady tail's. Size changes glide,
+    // which bends the tail's pitch for a moment; that raises the high-pass a little, a click
+    // raises it a lot.
+    for (auto type : { SynthParams::ReverbType::A, SynthParams::ReverbType::B }) {
+        CAPTURE ((int) type);
+        auto s = plainSettings();
+        s.fx.reverbType = type;
+        s.fx.reverbMix = 1.0f;
+        s.fx.reverbDecay = 0.85f;
+        s.fx.reverbSize = 0.3f;
+        SynthFx fx;
+
+        std::vector<float> in (48000 * 2, 0.0f);
+        for (size_t i = 0; i < in.size(); ++i) in[i] = 0.5f * std::sin (2.0f * 3.14159265f * 110.0f * (float) i / 48000.0f);
+        s.fx.reverbTone = 0.3f;
+        runFx (fx, s, in);
+
+        auto maxJump = [] (const FxRun& r) {
+            float m = 0.0f;
+            auto hp = [] (const std::vector<float>& x, size_t i) {
+                return std::abs (x[i] - 4.0f * x[i - 1] + 6.0f * x[i - 2] - 4.0f * x[i - 3] + x[i - 4]);
+            };
+            for (size_t i = 4; i < r.l.size(); ++i)
+                m = std::max ({ m, hp (r.l, i), hp (r.r, i) });
+            return m;
+        };
+        const std::vector<float> silence (4800, 0.0f);
+        const float steady = maxJump (runFx (fx, s, silence));
+        REQUIRE (steady > 0.0f);
+
+        float moving = 0.0f;
+        for (float size : { 0.9f, 0.5f, 1.0f, 0.2f, 0.7f }) {
+            s.fx.reverbSize = size;
+            moving = std::max (moving, maxJump (runFx (fx, s, silence)));
+        }
+        CAPTURE (steady, moving);
+        CHECK (moving < 4.0f * steady);
+    }
+}
+
+TEST_CASE ("The synth comes out in stereo, and switching it off clears the effect tails", "[synth][fx]") {
+    Rig rig;
+    auto s = plainSettings();
+    s.fx.reverbMix = 0.5f;
+    s.fx.widenMs = 15.0f;
+
+    rig.noteOn (60);
+    juce::AudioBuffer<float> buffer (2, 256);
+    double diff = 0.0;
+    for (int b = 0; b < 40; ++b) {
+        buffer.clear();
+        rig.engine.process (s, buffer, rig.pending);
+        rig.pending.clear();
+        for (int i = 0; i < 256; ++i) diff += std::abs (buffer.getSample (0, i) - buffer.getSample (1, i));
+    }
+    REQUIRE (diff > 1.0);
+
+    rig.noteOff (60);
+    rig.render (s, 0.05);
+    REQUIRE (rms (rig.render (s, 0.2)) > 1.0e-4f); // the reverb is still ringing
+
+    s.on = false;
+    rig.render (s, 0.01);
+    s.on = true;
+    REQUIRE (rms (rig.render (s, 0.5)) == 0.0f); // nothing left over
+}
+
+TEST_CASE ("Reverb levels for the A/B", "[.synth-reverb-level]") {
+    // Pink-ish noise bursts through each reverb at default settings; prints the wet level so the
+    // two can be matched (SynthFx::kCloudGain / kGalacticGain).
+    for (auto type : { SynthParams::ReverbType::A, SynthParams::ReverbType::B }) {
+        auto s = plainSettings();
+        s.fx.reverbType = type;
+        s.fx.reverbMix = 1.0f;
+        SynthFx fx;
+        juce::Random random (7);
+        std::vector<float> in (48000 * 6, 0.0f);
+        float lp = 0.0f;
+        for (size_t i = 0; i < in.size(); ++i) {
+            lp += 0.05f * ((random.nextFloat() * 2.0f - 1.0f) - lp);
+            in[i] = (i / 24000) % 2 == 0 ? lp * 3.0f : 0.0f; // half-second bursts
+        }
+        const auto out = runFx (fx, s, in);
+        printf ("reverb %s: in %.4f, out L %.4f R %.4f\n", type == SynthParams::ReverbType::A ? "A" : "B",
+                rms (in, 48000), rms (out.l, 48000), rms (out.r, 48000));
+    }
+}
+
 TEST_CASE ("Synth CPU use", "[.synth-cpu]") {
     for (int model = 0; model < SynthParams::modelNames().size(); ++model) {
         Rig rig (48000.0, 256);
@@ -506,5 +734,22 @@ TEST_CASE ("Synth CPU use", "[.synth-cpu]") {
         rig.render (s, 10.0);
         const double ms = juce::Time::getMillisecondCounterHiRes() - t0;
         printf ("%-18s %5.1f%% of one core\n", SynthParams::modelNames()[model].toRawUTF8(), ms / 10000.0 * 100.0);
+    }
+    // The effects on top of the default oscillator, with each reverb.
+    for (auto type : { SynthParams::ReverbType::A, SynthParams::ReverbType::B }) {
+        Rig rig (48000.0, 256);
+        auto s = plainSettings();
+        s.osc[0].model = SynthParams::kDefaultModel;
+        s.fx.delayMix = 0.3f;
+        s.fx.widenMs = 15.0f;
+        s.fx.reverbMix = 0.4f;
+        s.fx.reverbType = type;
+        rig.noteOn (48);
+        rig.render (s, 0.1);
+        const auto t0 = juce::Time::getMillisecondCounterHiRes();
+        rig.render (s, 10.0);
+        const double ms = juce::Time::getMillisecondCounterHiRes() - t0;
+        printf ("1 voice + fx, reverb %s %5.1f%% of one core\n", type == SynthParams::ReverbType::A ? "A" : "B",
+                ms / 10000.0 * 100.0);
     }
 }

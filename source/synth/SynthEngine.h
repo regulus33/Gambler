@@ -2,6 +2,7 @@
 
 #include "SynthParams.h"
 #include "SynthVoice.h"
+#include "fx/SynthFx.h"
 
 #include <juce_audio_basics/juce_audio_basics.h>
 
@@ -11,7 +12,8 @@
 /**
  * SynthEngine - the built-in synth (standalone only): plays the notes Gambler sends out.
  *
- * Everything runs at 48 kHz (Plaits' native rate) in 12-sample blocks; the result is resampled to
+ * Everything runs at 48 kHz (Plaits' native rate) in 12-sample blocks: the voices (mono), then the
+ * effects (SynthFx: delay -> widener -> reverb, which make it stereo). The result is resampled to
  * the device rate on the way out, or copied straight through when the device runs at 48 kHz.
  *
  * Voice modes (SynthParams::Mode):
@@ -35,9 +37,10 @@ public:
     void reset();
 
     /**
-     * Renders one device block and adds it to every channel of `buffer`. Plays the note-ons and
-     * note-offs in `midi` at their positions. When `settings.on` is false, it lets go of any
-     * notes and adds nothing.
+     * Renders one device block and adds it to `buffer`: left to channel 0, right to channel 1
+     * (further channels repeat the pair; a mono buffer gets the average). Plays the note-ons and
+     * note-offs in `midi` at their positions. When `settings.on` is false it adds nothing, and
+     * turning it off clears every voice and effect tail.
      */
     void process (const SynthParams::SynthSettings& settings, juce::AudioBuffer<float>& buffer,
                   const juce::MidiBuffer& midi) noexcept;
@@ -49,11 +52,15 @@ public:
     int activeVoices() const noexcept;
 
 private:
-    void renderInternal (const SynthParams::SynthSettings& s, float* out) noexcept;
+    // Renders one 12-sample block into fifoL/fifoR at `offset`.
+    void renderInternal (const SynthParams::SynthSettings& s, int offset) noexcept;
+    void addToOutput (juce::AudioBuffer<float>& buffer, int start, const float* l, const float* r, int count) noexcept;
     void handle (const juce::MidiMessage& m) noexcept;
     SynthVoice* voiceForNewNote() noexcept;
 
     std::array<SynthVoice, kMaxVoices> voices;
+    std::unique_ptr<SynthFx> fx;
+    bool wasOn = false;
     SynthParams::Mode mode = SynthParams::Mode::Mono;
     juce::uint32 noteCounter = 0;
 
@@ -61,9 +68,9 @@ private:
     double ratio = 1.0;  // internal samples per device sample
     bool resampling = false;
 
-    // Rendered 48 kHz samples waiting for the resampler (mono: the voices are mono for now).
-    std::vector<float> fifo;
+    // Rendered 48 kHz stereo samples waiting for the resampler (or, at 48 kHz, for the output).
+    std::vector<float> fifoL, fifoR;
     int fifoCount = 0;
-    juce::WindowedSincInterpolator interpolator;
-    std::vector<float> resampled;
+    juce::WindowedSincInterpolator interpolatorL, interpolatorR;
+    std::vector<float> resampledL, resampledR;
 };

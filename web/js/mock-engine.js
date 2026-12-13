@@ -295,6 +295,22 @@
         ['Attack', 'Decay', 'Sustain', 'Release'].forEach((label, k) =>
           add(g, pre + '_' + 'adsr'[k], label, k === 2 ? 'pct' : 's', k === 2 ? 0 : 0.001, k === 2 ? 1 : 10, d[k]));
       });
+      add('Delay', 'dly_time', 'Time', 'choice', 0, 11, 6,
+        ['1/32', '1/16T', '1/16', '1/16D', '1/8T', '1/8', '1/8D', '1/4T', '1/4', '1/4D', '1/2', '1/2D']);
+      add('Delay', 'dly_feedback', 'Feedback', 'pct', 0, 0.95, 0.4);
+      add('Delay', 'dly_tone', 'Tone', 'pct', 0, 1, 0.6);
+      add('Delay', 'dly_style', 'Style', 'choice', 0, 1, 0, ['Stereo', 'Ping-pong']);
+      add('Delay', 'dly_mix', 'Mix', 'pct', 0, 1, 0);
+      add('Widener', 'wide_offset', 'Offset', 'side', -200, 200, 0);
+      add('Widener', 'wide_mix', 'Mix', 'pct', 0, 1, 1);
+      add('Reverb', 'rev_type', 'A/B', 'choice', 0, 1, 0, ['A', 'B']);
+      add('Reverb', 'rev_size', 'Size', 'pct', 0, 1, 0.7);
+      add('Reverb', 'rev_decay', 'Decay', 'pct', 0, 1, 0.7);
+      add('Reverb', 'rev_tone', 'Tone', 'pct', 0, 1, 0.5);
+      add('Reverb', 'rev_mod', 'Modulation', 'pct', 0, 1, 0.4);
+      add('Reverb', 'rev_predelay', 'Pre-delay', 'ms', 0, 500, 20);
+      add('Reverb', 'rev_lowcut', 'Low cut', 'hz', 20, 1000, 120);
+      add('Reverb', 'rev_mix', 'Mix', 'pct', 0, 1, 0.3);
       return { on: false, params };
     })();
 
@@ -318,6 +334,8 @@
       hz: (v) => (v >= 1000 ? (v / 1000).toFixed(2) + ' kHz' : Math.round(v) + ' Hz'),
       x: (v) => v.toFixed(1) + 'x',
       s: (v) => (v < 1 ? Math.round(v * 1000) + ' ms' : v.toFixed(2) + ' s'),
+      ms: (v) => Math.round(v) + ' ms',
+      side: (v) => (Math.round(Math.abs(v)) === 0 ? 'Off' : (v < 0 ? 'L ' : 'R ') + Math.round(Math.abs(v)) + ' ms'),
     };
 
     // ---------- snapshot ----------
