@@ -147,6 +147,10 @@ juce_add_plugin("${PROJECT_NAME}"
     BLUETOOTH_PERMISSION_ENABLED TRUE
     BLUETOOTH_PERMISSION_TEXT "Gambler uses Bluetooth to connect to Bluetooth MIDI devices."
 
+    # The standalone keeps running (sequencer, MIDI out and the built-in synth) when you switch apps
+    # or lock the screen.
+    BACKGROUND_AUDIO_ENABLED TRUE
+
     # Extra plist keys (export compliance)
     PLIST_TO_MERGE "${GAMBLER_IOS_PLIST}")
 
@@ -208,6 +212,9 @@ target_sources(SharedCode INTERFACE ${SourceFiles})
 # Adds a BinaryData target for embedding assets into the binary
 include(Assets)
 
+# The synth's oscillator code (third_party/mutable)
+include(Plaits)
+
 # MacOS only: Cleans up folder and target organization on Xcode.
 include(XcodePrettify)
 
@@ -251,6 +258,7 @@ endif()
 target_link_libraries(SharedCode
     INTERFACE
     Assets
+    plaits
     melatonin_inspector
     juce_audio_utils
     juce_audio_processors

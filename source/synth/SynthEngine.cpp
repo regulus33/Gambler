@@ -1,0 +1,154 @@
+#include "SynthEngine.h"
+
+SynthEngine::SynthEngine() {
+    prepare (kInternalRate, 512);
+}
+
+void SynthEngine::prepare (double deviceSampleRate, int maxBlockSize) {
+    deviceRate = deviceSampleRate > 0.0 ? deviceSampleRate : kInternalRate;
+    ratio = kInternalRate / deviceRate;
+    resampling = std::abs (ratio - 1.0) > 1.0e-9;
+
+    // Enough room for one device block's worth of internal samples plus a block of slack.
+    const int maxInternal = (int) std::ceil ((double) juce::jmax (1, maxBlockSize) * ratio) + 4 * kBlockSize;
+    fifo.assign ((size_t) maxInternal + kBlockSize, 0.0f);
+    resampled.assign ((size_t) juce::jmax (1, maxBlockSize), 0.0f);
+    for (auto& v : voices) v.prepare();
+    reset();
+}
+
+void SynthEngine::reset() {
+    for (auto& v : voices) v.reset();
+    interpolator.reset();
+    fifoCount = 0;
+}
+
+void SynthEngine::noteOn (int note) noexcept {
+    if (mode == SynthParams::Mode::Overlap) {
+        auto* v = voiceForNewNote();
+        v->start (note);
+        v->setStartOrder (++noteCounter);
+        return;
+    }
+    auto& v = voices[0];
+    if (mode == SynthParams::Mode::Legato && v.isHeld())
+        v.glideTo (note);
+    else
+        v.start (note);
+    v.setStartOrder (++noteCounter);
+}
+
+void SynthEngine::noteOff (int note) noexcept {
+    if (mode != SynthParams::Mode::Overlap) {
+        auto& v = voices[0];
+        if (v.isHeld() && v.note() == note) v.release();
+        return;
+    }
+    // the most recent held voice playing this note
+    SynthVoice* match = nullptr;
+    for (auto& v : voices)
+        if (v.isHeld() && v.note() == note && (match == nullptr || v.startedAt() > match->startedAt()))
+            match = &v;
+    if (match != nullptr) match->release();
+}
+
+void SynthEngine::allNotesOff() noexcept {
+    for (auto& v : voices)
+        if (v.isHeld()) v.release();
+}
+
+int SynthEngine::activeVoices() const noexcept {
+    int n = 0;
+    for (const auto& v : voices) n += v.isActive() ? 1 : 0;
+    return n;
+}
+
+SynthVoice* SynthEngine::voiceForNewNote() noexcept {
+    SynthVoice* oldest = &voices[0];
+    for (auto& v : voices) {
+        if (!v.isActive()) return &v;
+        if (v.startedAt() < oldest->startedAt()) oldest = &v;
+    }
+    return oldest;
+}
+
+void SynthEngine::handle (const juce::MidiMessage& m) noexcept {
+    if (m.isNoteOn()) noteOn (m.getNoteNumber());
+    else if (m.isNoteOff()) noteOff (m.getNoteNumber());
+    else if (m.isAllNotesOff() || m.isAllSoundOff()) allNotesOff();
+}
+
+void SynthEngine::renderInternal (const SynthParams::SynthSettings& s, float* out) noexcept {
+    std::fill (out, out + kBlockSize, 0.0f);
+    for (auto& v : voices) v.render (s, out);
+    for (int i = 0; i < kBlockSize; ++i) out[i] *= s.volume;
+}
+
+void SynthEngine::process (const SynthParams::SynthSettings& s, juce::AudioBuffer<float>& buffer,
+                           const juce::MidiBuffer& midi) noexcept {
+    const int numSamples = buffer.getNumSamples();
+    if (numSamples <= 0 || buffer.getNumChannels() == 0) return;
+    juce::ScopedNoDenormals noDenormals; // filter and envelope tails decay into denormals otherwise
+
+    if (s.mode != mode) {
+        // a different mode: let the old notes go rather than leave a voice hanging
+        allNotesOff();
+        mode = s.mode;
+    }
+    if (!s.on) {
+        if (activeVoices() > 0 || fifoCount > 0) reset();
+        return;
+    }
+    for (auto& v : voices) v.setEnvelopes (s);
+
+    auto addToOutput = [&] (int start, const float* src, int count) {
+        for (int ch = 0; ch < buffer.getNumChannels(); ++ch)
+            buffer.addFrom (ch, start, src, count);
+    };
+
+    auto events = midi.begin();
+    const auto end = midi.end();
+
+    if (!resampling) {
+        // 48 kHz device: render straight into the output, events to the nearest 12-sample block.
+        float block[kBlockSize];
+        for (int pos = 0; pos < numSamples;) {
+            for (; events != end && (*events).samplePosition < pos + kBlockSize; ++events)
+                handle ((*events).getMessage());
+            if (fifoCount == 0) {
+                renderInternal (s, fifo.data());
+                fifoCount = kBlockSize;
+            }
+            // fifo holds what's left of the last rendered block (blocks don't align with devices)
+            const int take = juce::jmin (fifoCount, numSamples - pos);
+            const int offset = kBlockSize - fifoCount;
+            std::copy (fifo.data() + offset, fifo.data() + offset + take, block);
+            addToOutput (pos, block, take);
+            fifoCount -= take;
+            pos += take;
+        }
+        for (; events != end; ++events) handle ((*events).getMessage());
+        return;
+    }
+
+    // Other device rates: render enough 48 kHz blocks, then resample. Events land on the block
+    // that renders their moment (the fifo already holds some audio, so this is at most a block
+    // or so early or late: well under a millisecond).
+    const int needed = (int) std::ceil ((double) numSamples * ratio) + 2;
+    int rendered = 0;
+    while (fifoCount < needed && fifoCount + kBlockSize <= (int) fifo.size()) {
+        const double devicePos = (double) rendered / ratio;
+        for (; events != end && (*events).samplePosition <= devicePos; ++events)
+            handle ((*events).getMessage());
+        renderInternal (s, fifo.data() + fifoCount);
+        fifoCount += kBlockSize;
+        rendered += kBlockSize;
+    }
+    for (; events != end; ++events) handle ((*events).getMessage());
+
+    const int used = interpolator.process (ratio, fifo.data(), resampled.data(), numSamples);
+    addToOutput (0, resampled.data(), numSamples);
+    const int left = juce::jmax (0, fifoCount - used);
+    std::copy (fifo.data() + used, fifo.data() + used + left, fifo.data());
+    fifoCount = left;
+}

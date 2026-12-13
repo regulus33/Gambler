@@ -104,8 +104,9 @@ processBlock(buffer, midiMessages)
   ├─ processClockForBlock(...)                // internal or DAW-sync pulses
   ├─ emitMidiClockPulses()                    // standalone MIDI clock out
   ├─ detectDawTransport()                     // auto-resume in DAW mode
-  └─ for each pulse offset:
-       tickSequencer(midiMessages, offset, blockSize)
+  ├─ for each pulse offset:
+  │    tickSequencer(midiMessages, offset, blockSize)
+  └─ synth->process(settings, buffer, midiMessages)   // standalone only: plays this block's output
 ```
 
 `tickSequencer` is where MIDI is actually produced:
@@ -269,6 +270,19 @@ The shift-aware buttons use `SEQ_IS_SHIFT` to decide whether to trigger the prim
 
 Loading a preset calls `PluginProcessor::loadStateFromXml()`, which replaces APVTS and InternalState. Because APVTS replacement fires `parameterChanged()`, clock settings are automatically applied to the `Clock` object.
 
+The synth's settings are APVTS parameters, so presets saved in the standalone carry them. The synth's on/off switch (`synth_on`) is an app setting: loading a preset keeps its current value. Presets from before the synth leave the synth's settings as they are.
+
+### 4.9 Built-in synth (standalone only)
+
+`source/synth/` is a small subtractive synth that plays exactly what Gambler sends out, so the standalone makes sound without another instrument.
+
+- **Voice** (`SynthVoice`): two complex oscillators (`PlaitsOscillator`, wrapping the Plaits DSP code in `third_party/mutable`), a driven 24 dB zero-delay-feedback ladder low-pass (`LadderFilter`) whose cutoff the filter envelope moves every sample, and an amp envelope. Both envelopes are `AnalogEnvelope`: RC-style curves (attack overshoots its target, decay and release fall exponentially, times are to 99% of the way). JUCE's `ADSR` and `dsp::LadderFilter` aren't used: the ADSR recomputes its release rate from the sustain level whenever its settings are set (so with sustain at 0 a note stops dead), and the ladder glides every cutoff change over a fixed 50 ms, which blunts fast envelopes.
+- **Engine** (`SynthEngine`): voice modes mono (default), legato and overlap (4 voices); a late note-off for an older note never cuts the current one. Everything runs at 48 kHz, Plaits' native rate, in 12-sample blocks. The output is resampled to the device rate (`WindowedSincInterpolator`), or copied straight through at 48 kHz. Events land on the 12-sample block that renders them.
+- **Oscillator setup**: the Plaits trigger is patched (note-ons excite the plucked, struck and spoken models; legato doesn't retrigger), and its low-pass gate is held fully open so our envelopes shape the sound. Its internal decay envelope only reaches pitch, timbre and morph through modulation amounts we keep at zero. Plaits tunes against its hardware clock (47872.34 Hz), so `PlaitsOscillator` corrects the pitch for a true 48 kHz.
+- **Parameters** (`SynthParams.h`): APVTS parameters that only the standalone's layout includes. `SynthParams::Reader` keeps the raw atomics and copies them into a plain `SynthSettings` once per block. The UI gets the list from `SynthParams::uiLayout()` through the bridge (`state.synth`, action `setSynthParam`).
+- **Off by default**: with `synth_on` off, `process()` adds nothing and lets go of any notes.
+- **Licence**: Plaits and the parts of stmlib it needs are MIT (Emilie Gillet). Nothing in the app or listing uses the original module's name; the models have our own names. `third_party/mutable/README.md` records where the code came from.
+
 ---
 
 ## 5. UI Architecture
@@ -297,6 +311,8 @@ In **standalone** mode:
 - `PluginProcessor` opens the first available `juce::MidiOutput` device.
 - MIDI clock output can be enabled in settings to send `0xF8` to all devices.
 - File export uses `FileChooser::launchAsync`.
+- The processor has a stereo output and the built-in synth (section 4.9). `PluginProcessor::makeBuses()` decides this per instance from `PluginHostType::getPluginLoadedAs()`, so the plugin formats stay MIDI effects with no audio buses, exactly as shipped.
+- On iOS, background audio is on, so the sequencer, MIDI out and synth keep running when you switch apps or lock the screen.
 
 In **plugin** mode:
 
@@ -373,6 +389,7 @@ If you disable scale degrees or shrink the range, stored notes may no longer qua
 | **Add / wire a UI control** | `web/index.html` + `web/js/app.js` for the control, a new action in the contract at the top of `web/js/bridge.js`, then handle it in `source/bridge/UiBridge.cpp` (and in `web/js/mock-engine.js` so the browser preview keeps working). |
 | **Add a preset field** | Ensure it lives in APVTS or InternalState; `getStateAsXml` / `loadStateFromXml` / `getStateInformation` / `setStateInformation` already save both stores. |
 | **Add MIDI learn support** | `source/backend/MidiLearnRegistry/`, `source/backend/MidiMapping/`, and `handleMidiMapping()` in `PluginProcessor.cpp`. |
+| **Change the built-in synth** | `source/synth/` (`SynthEngine` for voices and modes, `SynthVoice` for the sound, `SynthParams.h` for parameters and their UI list). Tests in `tests/SynthTests.cpp`; CPU check with a Release build: `./Tests "[.synth-cpu]"`. |
 | **Add tests** | `tests/` uses Catch2. Add cases that exercise `SequenceState`, `Sequence`, `DawSync`, or `ScaleQuantizer`. |
 
 ---

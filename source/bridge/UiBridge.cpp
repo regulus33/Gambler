@@ -292,7 +292,55 @@ juce::var UiBridge::buildSnapshot() const {
     root->setProperty ("learn", juce::var (learn));
 
     root->setProperty ("canUndo", canUndo());
+    root->setProperty ("synth", synthState());
     return juce::var (root);
+}
+
+juce::var UiBridge::synthState() const {
+    if (!processor.hasSynth()) return {};
+    auto& apvts = processor.getAPVTS();
+    auto* synth = new juce::DynamicObject();
+    synth->setProperty ("on", apvts.getRawParameterValue (SynthParams::ID::ON)->load() > 0.5f);
+
+    juce::Array<juce::var> params;
+    for (const auto& entry : SynthParams::uiLayout()) {
+        auto* param = apvts.getParameter (entry.id);
+        if (param == nullptr) continue;
+        const float value = apvts.getRawParameterValue (entry.id)->load();
+        auto* p = new juce::DynamicObject();
+        p->setProperty ("id", entry.id);
+        p->setProperty ("group", entry.group);
+        p->setProperty ("label", entry.label);
+        p->setProperty ("norm", param->getValue());
+        p->setProperty ("value", value);
+        if (auto* choice = dynamic_cast<juce::AudioParameterChoice*> (param)) {
+            juce::Array<juce::var> choices;
+            for (const auto& c : choice->choices) choices.add (c);
+            p->setProperty ("choices", choices);
+            p->setProperty ("text", choice->getCurrentChoiceName());
+        } else {
+            p->setProperty ("text", SynthParams::formatValue (entry.unit, value));
+        }
+        params.add (juce::var (p));
+    }
+    synth->setProperty ("params", params);
+    return juce::var (synth);
+}
+
+void UiBridge::setSynthParam (const juce::var& payload) {
+    if (!processor.hasSynth()) return;
+    const auto id = payload["id"].toString();
+    const bool known = id == SynthParams::ID::ON
+                       || std::any_of (SynthParams::uiLayout().begin(), SynthParams::uiLayout().end(),
+                                       [&] (const auto& e) { return e.id == id; });
+    auto* param = known ? processor.getAPVTS().getParameter (id) : nullptr;
+    if (param == nullptr) return;
+
+    // `norm` (0..1, for sliders) or `value` (real units: a choice index, octave, on/off)
+    const float norm = payload.hasProperty ("norm")
+                           ? static_cast<float> (static_cast<double> (payload["norm"]))
+                           : param->convertTo0to1 (static_cast<float> (static_cast<double> (payload["value"])));
+    param->setValueNotifyingHost (juce::jlimit (0.0f, 1.0f, norm));
 }
 
 //==============================================================================
@@ -403,6 +451,9 @@ void UiBridge::handleAction (const juce::String& action, const juce::var& payloa
     }
     else if (action == "setParam") {
         setParam (payload["id"].toString(), payload["value"]);
+    }
+    else if (action == "setSynthParam") {
+        setSynthParam (payload);
     }
     else if (action == "setColour") {
         const auto hex = payload["colour"].toString().trimCharactersAtStart ("#");

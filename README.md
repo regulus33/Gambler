@@ -159,4 +159,5 @@ Code style is set by [`.clang-format`](.clang-format).
 - Gambler is released under the [MIT License](LICENSE).
 - Built with [JUCE](https://juce.com), starting from the [Pamplejuce](https://github.com/sudara/pamplejuce) template. JUCE is not covered by Gambler's MIT license: the official App Store builds use JUCE under its Starter licence, and if you distribute your own builds you need your own JUCE licence (AGPLv3, or a free/paid commercial tier).
 - Uses [clap-juce-extensions](https://github.com/free-audio/clap-juce-extensions), [melatonin_inspector](https://github.com/sudara/melatonin_inspector) and [Catch2](https://github.com/catchorg/Catch2).
+- The standalone's built-in synth uses Emilie Gillet's Plaits and stmlib DSP code (MIT), in [third_party/mutable](third_party/mutable/README.md).
 - Font: [Inter](https://rsms.me/inter/) by Rasmus Andersson, [SIL Open Font License](web/fonts/OFL.txt).

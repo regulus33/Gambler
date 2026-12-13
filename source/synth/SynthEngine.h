@@ -1,0 +1,69 @@
+#pragma once
+
+#include "SynthParams.h"
+#include "SynthVoice.h"
+
+#include <juce_audio_basics/juce_audio_basics.h>
+
+#include <array>
+#include <vector>
+
+/**
+ * SynthEngine - the built-in synth (standalone only): plays the notes Gambler sends out.
+ *
+ * Everything runs at 48 kHz (Plaits' native rate) in 12-sample blocks; the result is resampled to
+ * the device rate on the way out, or copied straight through when the device runs at 48 kHz.
+ *
+ * Voice modes (SynthParams::Mode):
+ *  - Mono: one voice; every note restarts the envelopes. A note-off only counts for the note
+ *    that's sounding, so a long note's late note-off can't cut the next one short.
+ *  - Legato: one voice; a note that arrives while another is held only changes the pitch.
+ *  - Overlap: up to kMaxVoices notes ring at once (the oldest is reused when they're all busy).
+ *
+ * Threading: construct and prepare() off the audio thread; process() is real-time safe (no
+ * allocation, no locks).
+ */
+class SynthEngine {
+public:
+    static constexpr int kMaxVoices = 4;
+    static constexpr double kInternalRate = PlaitsOscillator::kSampleRate;
+    static constexpr int kBlockSize = SynthVoice::kBlockSize;
+
+    SynthEngine();
+
+    void prepare (double deviceSampleRate, int maxBlockSize);
+    void reset();
+
+    /**
+     * Renders one device block and adds it to every channel of `buffer`. Plays the note-ons and
+     * note-offs in `midi` at their positions. When `settings.on` is false, it lets go of any
+     * notes and adds nothing.
+     */
+    void process (const SynthParams::SynthSettings& settings, juce::AudioBuffer<float>& buffer,
+                  const juce::MidiBuffer& midi) noexcept;
+
+    // Exposed for tests.
+    void noteOn (int note) noexcept;
+    void noteOff (int note) noexcept;
+    void allNotesOff() noexcept;
+    int activeVoices() const noexcept;
+
+private:
+    void renderInternal (const SynthParams::SynthSettings& s, float* out) noexcept;
+    void handle (const juce::MidiMessage& m) noexcept;
+    SynthVoice* voiceForNewNote() noexcept;
+
+    std::array<SynthVoice, kMaxVoices> voices;
+    SynthParams::Mode mode = SynthParams::Mode::Mono;
+    juce::uint32 noteCounter = 0;
+
+    double deviceRate = kInternalRate;
+    double ratio = 1.0;  // internal samples per device sample
+    bool resampling = false;
+
+    // Rendered 48 kHz samples waiting for the resampler (mono: the voices are mono for now).
+    std::vector<float> fifo;
+    int fifoCount = 0;
+    juce::WindowedSincInterpolator interpolator;
+    std::vector<float> resampled;
+};

@@ -10,6 +10,7 @@
 #include "backend/PreviewMidiFifo.h"
 #include "backend/SequenceState.h"
 #include "data/Params.h"
+#include "synth/SynthEngine.h"
 #include <juce_audio_basics/juce_audio_basics.h>
 #include <juce_audio_devices/juce_audio_devices.h>
 #include <juce_audio_processors/juce_audio_processors.h>
@@ -56,6 +57,11 @@ public:
 
     APVTS& getAPVTS() noexcept { return apvts; }
     const APVTS& getAPVTS() const noexcept { return apvts; }
+
+    // The built-in synth exists only in the standalone (the plugin formats are MIDI effects with
+    // no audio output). See docs/ARCHITECTURE.md.
+    bool hasSynth() const noexcept { return synth != nullptr; }
+    static bool isStandaloneInstance();
 
     // Access to APVTS-backed state (thread-safe, single source of truth)
     SequenceState& getState() noexcept { return *sequenceState; }
@@ -233,6 +239,11 @@ private:
     // Persistence layer (APVTS) - single source of truth for MIDI-mappable state
     APVTS apvts;
 
+    // Built-in synth (standalone only, else null) and its parameters
+    std::unique_ptr<SynthEngine> synth;
+    std::unique_ptr<SynthParams::Reader> synthParams;
+    SynthParams::SynthSettings synthSettings;
+
     // APVTS-backed state accessor (thread-safe)
     std::unique_ptr<SequenceState> sequenceState;
 
@@ -316,7 +327,8 @@ private:
     std::unique_ptr<UiBridge> uiBridge;
 
     // Helper function to create parameter layout
-    static APVTS::ParameterLayout createParameterLayout();
+    static APVTS::ParameterLayout createParameterLayout (bool withSynth);
+    static BusesProperties makeBuses();
 
     // Called when APVTS parameter changes (from UI or preset load)
     void parameterChanged(const juce::String& parameterID, float newValue) override;

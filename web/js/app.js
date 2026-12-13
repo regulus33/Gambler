@@ -27,7 +27,10 @@
 
   let S = null; // latest engine snapshot
   const ui = { page: 0, drag: null, lenPreview: null, playedPc: -1, range: 0, view: 'scale' };
-  try { ui.view = localStorage.getItem('gambler.view') === 'melody' ? 'melody' : 'scale'; } catch (e) { /* storage unavailable */ }
+  try {
+    const saved = localStorage.getItem('gambler.view');
+    ui.view = saved === 'melody' || saved === 'synth' ? saved : 'scale';
+  } catch (e) { /* storage unavailable */ }
 
   function remember(key, value) {
     try { localStorage.setItem(key, value); } catch (e) { /* storage unavailable */ }
@@ -272,13 +275,58 @@
     actionEls.undo.disabled = !S.canUndo;
     actionEls.duplicate.disabled = S.length >= 64;
 
+    // the Synth tab exists only where there's a synth (the standalone)
+    $('#view-seg button[data-v="synth"]').hidden = !S.synth;
+    if (ui.view === 'synth' && !S.synth) ui.view = 'scale';
     document.body.classList.toggle('view-melody', ui.view === 'melody');
+    document.body.classList.toggle('view-synth', ui.view === 'synth');
     $$('#view-seg button').forEach((b) => b.classList.toggle('is-on', b.dataset.v === ui.view));
     if (ui.view === 'melody') roll.draw(len);
+    if (ui.view === 'synth') drawSynth();
 
     drawLearn();
     if (!$('#sheet').hidden) drawSettings();
   }
+
+  // ================================================================ synth (temporary controls)
+  // One row per parameter, grouped, built from state.synth.params. Sliders work in 0..1 (the
+  // engine owns ranges and skews); the engine also formats the value text.
+  const synthRows = {};
+  function drawSynth() {
+    const synth = S.synth;
+    $('#synth-on').checked = synth.on;
+    $('#synth').classList.toggle('is-off', !synth.on);
+    const groupsEl = $('#synth-groups');
+    synth.params.forEach((p) => {
+      let row = synthRows[p.id];
+      if (!row) {
+        let group = groupsEl.querySelector('[data-group="' + p.group + '"]');
+        if (!group) {
+          group = el('div', 'synth-group');
+          group.dataset.group = p.group;
+          group.appendChild(el('span', 'label')).textContent = p.group;
+          groupsEl.appendChild(group);
+        }
+        row = { el: group.appendChild(el('div', 'synth-row')) };
+        row.el.appendChild(el('span')).textContent = p.label;
+        if (p.choices) {
+          row.input = row.el.appendChild(el('select'));
+          p.choices.forEach((c, i) => { const o = row.input.appendChild(el('option')); o.value = i; o.textContent = c; });
+          row.input.addEventListener('change', () => send('setSynthParam', { id: p.id, value: +row.input.value }));
+        } else {
+          row.input = row.el.appendChild(el('input', 'slider'));
+          Object.assign(row.input, { type: 'range', min: 0, max: 1, step: 0.001 });
+          row.input.setAttribute('aria-label', p.group + ' ' + p.label);
+          row.input.addEventListener('input', () => send('setSynthParam', { id: p.id, norm: +row.input.value }));
+          row.text = row.el.appendChild(el('b'));
+        }
+        synthRows[p.id] = row;
+      }
+      if (document.activeElement !== row.input) row.input.value = p.choices ? p.value : p.norm;
+      if (row.text) row.text.textContent = p.text;
+    });
+  }
+  $('#synth-on').addEventListener('change', (e) => send('setSynthParam', { id: 'synth_on', value: e.target.checked ? 1 : 0 }));
 
   // The range strip shows all 128 MIDI notes as keys; note n fills [n/128, (n+1)/128) of the width.
   const notePct = (n) => (n / 128) * 100 + '%';

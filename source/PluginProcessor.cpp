@@ -4,16 +4,34 @@
 #include "web/WebEditor.h"
 
 //==============================================================================
-PluginProcessor::PluginProcessor()
-    : AudioProcessor (BusesProperties()
+// The plugin formats are MIDI effects: no audio buses. The standalone gets a stereo output for the
+// built-in synth. Decided per instance, so the AU/VST3/AUv3/CLAP stay exactly as they shipped.
+juce::AudioProcessor::BusesProperties PluginProcessor::makeBuses() {
+    BusesProperties buses;
 #if !JucePlugin_IsMidiEffect
     #if !JucePlugin_IsSynth
-              .withInput ("Input", juce::AudioChannelSet::stereo(), true)
+    buses = buses.withInput ("Input", juce::AudioChannelSet::stereo(), true);
     #endif
-              .withOutput ("Output", juce::AudioChannelSet::stereo(), true)
+    buses = buses.withOutput ("Output", juce::AudioChannelSet::stereo(), true);
+#else
+    if (isStandaloneInstance())
+        buses = buses.withOutput ("Output", juce::AudioChannelSet::stereo(), true);
 #endif
-              ),
-      apvts (*this, nullptr, "Parameters", createParameterLayout()) {
+    return buses;
+}
+
+bool PluginProcessor::isStandaloneInstance() {
+    return juce::PluginHostType::getPluginLoadedAs() == wrapperType_Standalone;
+}
+
+PluginProcessor::PluginProcessor()
+    : AudioProcessor (makeBuses()),
+      apvts (*this, nullptr, "Parameters", createParameterLayout (isStandaloneInstance())) {
+
+    if (isStandaloneInstance()) {
+        synth = std::make_unique<SynthEngine>();
+        synthParams = std::make_unique<SynthParams::Reader> (apvts);
+    }
 
     // Initialize APVTS-backed state accessor (with InternalState for non-MIDI-mappable params)
     sequenceState = std::make_unique<SequenceState> (apvts, internalState);
@@ -74,9 +92,11 @@ PluginProcessor::PluginProcessor()
 
 // Generate the param layout for the audio processor value tree.
 // remember, createParameterLayout is simply the argument to APVTS() constructor
-APVTS::ParameterLayout PluginProcessor::createParameterLayout() {
+APVTS::ParameterLayout PluginProcessor::createParameterLayout (bool withSynth) {
     // build up that whole param map
-    return Params::createDefaultParameterLayout();
+    auto layout = Params::createDefaultParameterLayout();
+    if (withSynth) SynthParams::addTo (layout);
+    return layout;
 }
 
 // The destructor is called
@@ -113,7 +133,9 @@ bool PluginProcessor::producesMidi() const {
 
 bool PluginProcessor::isMidiEffect() const {
 #if JucePlugin_IsMidiEffect
-    return true;
+    // The standalone has an audio output for the built-in synth. JUCE's standalone player gives a
+    // MIDI effect no audio channels at all, so the standalone must not call itself one.
+    return synth == nullptr;
 #else
     return false;
 #endif
@@ -147,9 +169,9 @@ void PluginProcessor::changeProgramName (int index, const juce::String& newName)
 
 //==============================================================================
 void PluginProcessor::prepareToPlay (double sampleRate, int samplesPerBlock) {
-    juce::ignoreUnused (samplesPerBlock);
     // Set sample rate for internal clock timing
     clock.setSampleRate (sampleRate);
+    if (synth) synth->prepare (sampleRate, samplesPerBlock);
 }
 
 void PluginProcessor::releaseResources() {
@@ -183,7 +205,8 @@ void PluginProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Midi
     auto totalNumInputChannels = getTotalNumInputChannels();
     auto totalNumOutputChannels = getTotalNumOutputChannels();
 
-    for (auto i = totalNumInputChannels; i < totalNumOutputChannels; ++i)
+    // Only touch channels the buffer really has: a host or player may pass fewer than the buses.
+    for (auto i = totalNumInputChannels; i < juce::jmin (totalNumOutputChannels, buffer.getNumChannels()); ++i)
         buffer.clear (i, 0, buffer.getNumSamples());
 
     drainVirtualKeyboard(midiMessages, buffer.getNumSamples());
@@ -206,6 +229,12 @@ void PluginProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Midi
             tickSequencer(midiMessages, sampleOffset, blockSize);
     } else {
         clock.drainPulses();  // discard so they don't pile up while paused
+    }
+
+    // The built-in synth plays exactly what Gambler sends out this block.
+    if (synth && buffer.getNumChannels() > 0) {
+        synthParams->read (synthSettings);
+        synth->process (synthSettings, buffer, midiMessages);
     }
 }
 
@@ -974,7 +1003,14 @@ void PluginProcessor::loadStateFromXml (const juce::XmlElement& xml) {
 
     // Load APVTS parameters (MIDI-mappable state)
     if (auto* apvtsXml = xml.getChildByName (apvts.state.getType())) {
-        apvts.replaceState (apvtsStateFromXml (*apvtsXml));
+        auto tree = apvtsStateFromXml (*apvtsXml);
+        // The synth's on/off switch is a setting of the app, not of the pattern: a preset keeps
+        // whatever it is now.
+        if (auto* on = apvts.getRawParameterValue (SynthParams::ID::ON)) {
+            auto saved = tree.getChildWithProperty ("id", SynthParams::ID::ON);
+            if (saved.isValid()) saved.setProperty ("value", on->load(), nullptr);
+        }
+        apvts.replaceState (tree);
         scaleBeforeChordSaved = false; // the loaded scale is the one to keep
         DBG ("  - APVTS loaded");
     }

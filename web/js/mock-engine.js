@@ -267,6 +267,59 @@
       s.steps.forEach((st) => (st.cur = -1));
     }
 
+    // ---------- synth ----------
+    // Stands in for the standalone's built-in synth: same parameter list, no sound. Values map
+    // linearly here (the engine skews cutoff and times).
+    const synth = (() => {
+      const models = ['Filtered analog', 'Phase distortion', '6-op FM 1', '6-op FM 2', '6-op FM 3', 'Wave terrain',
+        'String machine', 'Chiptune', 'Virtual analog', 'Waveshaper', '2-op FM', 'Formant', 'Harmonic', 'Wavetable',
+        'Chords', 'Speech', 'Swarm', 'Filtered noise', 'Particles', 'String', 'Modal', 'Bass drum', 'Snare drum', 'Hi-hat'];
+      const params = [];
+      const add = (group, id, label, unit, min, max, value, choices) =>
+        params.push({ id, group, label, unit, min, max, value, choices });
+      add('Voice', 'synth_mode', 'Mode', 'choice', 0, 2, 0, ['Mono', 'Legato', 'Overlap']);
+      add('Voice', 'synth_volume', 'Volume', 'db', -60, 6, -6);
+      [1, 2].forEach((n) => {
+        const g = 'Oscillator ' + n;
+        add(g, 'osc' + n + '_model', 'Model', 'choice', 0, models.length - 1, 8, models);
+        ['harmonics', 'timbre', 'morph', 'decay'].forEach((k) => add(g, 'osc' + n + '_' + k, k[0].toUpperCase() + k.slice(1), 'pct', 0, 1, 0.5));
+        add(g, 'osc' + n + '_level', 'Level', 'pct', 0, 1, n === 1 ? 0.8 : 0);
+        add(g, 'osc' + n + '_octave', 'Octave', 'int', -2, 2, 0);
+        add(g, 'osc' + n + '_fine', 'Fine', 'cents', -100, 100, 0);
+      });
+      add('Filter', 'flt_cutoff', 'Cutoff', 'hz', 20, 20000, 1200);
+      add('Filter', 'flt_res', 'Resonance', 'pct', 0, 1, 0.2);
+      add('Filter', 'flt_drive', 'Drive', 'x', 1, 10, 1.5);
+      add('Filter', 'flt_env', 'Env amount', 'bipolar', -1, 1, 0.4);
+      [['Filter envelope', 'fenv', [0.005, 0.4, 0.3, 0.4]], ['Amp envelope', 'aenv', [0.005, 0.3, 0.7, 0.4]]].forEach(([g, pre, d]) => {
+        ['Attack', 'Decay', 'Sustain', 'Release'].forEach((label, k) =>
+          add(g, pre + '_' + 'adsr'[k], label, k === 2 ? 'pct' : 's', k === 2 ? 0 : 0.001, k === 2 ? 1 : 10, d[k]));
+      });
+      return { on: false, params };
+    })();
+
+    function synthSnapshot() {
+      return {
+        on: synth.on,
+        params: synth.params.map((p) => ({
+          id: p.id, group: p.group, label: p.label, value: p.value,
+          norm: (p.value - p.min) / (p.max - p.min),
+          text: p.choices ? p.choices[p.value] : synthFormat[p.unit](p.value),
+          ...(p.choices ? { choices: p.choices } : {}),
+        })),
+      };
+    }
+    const synthFormat = {
+      db: (v) => (v <= -59.9 ? '-inf dB' : v.toFixed(1) + ' dB'),
+      pct: (v) => Math.round(v * 100) + '%',
+      bipolar: (v) => (v > 0 ? '+' : '') + Math.round(v * 100) + '%',
+      int: (v) => (v > 0 ? '+' : '') + Math.round(v),
+      cents: (v) => (v > 0 ? '+' : '') + Math.round(v) + ' ct',
+      hz: (v) => (v >= 1000 ? (v / 1000).toFixed(2) + ' kHz' : Math.round(v) + ' Hz'),
+      x: (v) => v.toFixed(1) + 'x',
+      s: (v) => (v < 1 ? Math.round(v * 1000) + ' ms' : v.toFixed(2) + ' s'),
+    };
+
     // ---------- snapshot ----------
     function snapshot() {
       return {
@@ -283,6 +336,7 @@
         chord: chord() ? s.chord.slice() : [],
         allowed: Array.from({ length: 128 }, (_, n) => n).filter(allowedNote),
         learn: { ...s.learn, mappings: { ...s.learn.mappings } },
+        synth: synthSnapshot(),
       };
     }
 
@@ -542,6 +596,14 @@
 
       exportMidi() {
         emit('toast', 'MIDI export runs in the plugin, not in this prototype');
+      },
+      setSynthParam({ id, norm, value }) {
+        if (id === 'synth_on') { synth.on = !!value; return; }
+        const p = synth.params.find((q) => q.id === id);
+        if (!p) return;
+        let v = norm !== undefined ? p.min + Math.min(1, Math.max(0, norm)) * (p.max - p.min) : value;
+        if (p.choices || p.unit === 'int') v = Math.round(v);
+        p.value = Math.min(p.max, Math.max(p.min, v));
       },
       reportBug() {
         const url = 'https://github.com/regulus33/Gambler/issues/new?template=bug_report.yml&labels=bug&host=Browser%20prototype';

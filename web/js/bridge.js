@@ -19,6 +19,8 @@
 //     presets[] names, presetName
 //     learn       { active, selected, mappings: { controlId: 'CC 21' } }
 //     canUndo
+//     synth       null where there's no built-in synth (the plugin formats), else
+//                 { on, params[] { id, group, label, norm 0..1, value (real units), text, choices[]? } }
 //   tick   { step, sub, note }  once per sequencer step (note -1: a rest, or the step's chance said no)
 //   noteOff  the sounding note ended (clears the key highlight)
 //   toast  string
@@ -40,6 +42,8 @@
 //   savePreset {name}  loadPreset {name}  deletePreset {name}  cyclePreset {dir}
 //   learnToggle  learnSelect {id}  learnClear {id}
 //   exportMidi
+//   setSynthParam {id, norm} or {id, value}   norm 0..1 (sliders); value in real units (a choice index,
+//                                    an octave, synth_on 0/1). Ids come from state.synth.params, plus synth_on
 //   reportBug                       opens a pre-filled GitHub issue (an AUv3 copies the link and toasts instead)
 //   midiChord {notes}               mock engine only: stands in for a chord held on MIDI input
 // -------------------------------------------------------------------------

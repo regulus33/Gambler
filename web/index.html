@@ -19,7 +19,7 @@
       <button id="preset-next" class="icon-btn" data-icon="chevR" data-learn="preset-next" aria-label="Next preset"></button>
     </div>
 
-    <div id="view-seg" class="seg view-seg" role="group" aria-label="Upper view"><button data-v="scale">Scale</button><button data-v="melody">Melody</button></div>
+    <div id="view-seg" class="seg view-seg" role="group" aria-label="Upper view"><button data-v="scale">Scale</button><button data-v="melody">Melody</button><button data-v="synth" hidden>Synth</button></div>
 
     <div class="bar-spacer"></div>
 
@@ -84,6 +84,15 @@
 
   <section id="pads" class="pads" aria-label="Steps"></section>
   <section id="actions" class="actions" aria-label="Sequence actions"></section>
+
+  <!-- Built-in synth (standalone only). Temporary controls until the real synth page. -->
+  <section id="synth" class="synth-panel" aria-label="Synth">
+    <div class="synth-head">
+      <label class="synth-on"><input id="synth-on" class="switch" type="checkbox"> Synth</label>
+      <span class="synth-note">Plays the sequence. Turn it off to drive other instruments over MIDI only.</span>
+    </div>
+    <div id="synth-groups" class="synth-groups"></div>
+  </section>
 </div>
 
 <div id="learn-banner" class="learn-banner" hidden>
@@ -117,6 +126,16 @@
         <legend>Note colours</legend>
         <div id="set-colours" class="colours"></div>
         <div class="row"><span></span><button id="set-colours-reset" class="chip">Reset colours</button></div>
+      </fieldset>
+      <fieldset class="credits">
+        <legend>Credits</legend>
+        <details>
+          <summary>Open-source code in Gambler</summary>
+          <p>Gambler is free and open source under the MIT licence.</p>
+          <p>The built-in synth's oscillators use the Plaits and stmlib DSP code by Emilie Gillet, under the MIT licence:</p>
+          <p class="licence">Copyright 2012-2021 Emilie Gillet.<br><br>Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:<br><br>The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.<br><br>THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.</p>
+          <p>Built with JUCE. Font: Inter by Rasmus Andersson (SIL Open Font License).</p>
+        </details>
       </fieldset>
     </div>
   </div>
