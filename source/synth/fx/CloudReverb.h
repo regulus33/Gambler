@@ -5,7 +5,7 @@
 namespace Cloudseed { class ReverbController; }
 
 /**
- * CloudReverb - reverb A: Ghost Note Audio's CloudSeedCore (MIT, third_party/cloudseed), set up
+ * CloudReverb - the "Drift" reverb: Ghost Note Audio's CloudSeedCore (MIT, third_party/cloudseed), set up
  * from its "Dark Plate" program and driven by the synth's shared reverb controls.
  *
  * Runs at 48 kHz only (its buffers are sized for that). About 18 MB, all allocated by the

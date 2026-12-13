@@ -4,7 +4,7 @@
 #include <cstdint>
 
 /**
- * GalacticReverb - reverb B: a port of Galactic by Chris Johnson (airwindows), MIT licensed.
+ * GalacticReverb - the "Abyss" reverb: a port of Galactic by Chris Johnson (airwindows), MIT licensed.
  *
  *   Copyright (c) 2016 airwindows. Airwindows uses the MIT license:
  *   https://github.com/airwindows/airwindows/blob/master/LICENSE

@@ -587,7 +587,7 @@ TEST_CASE ("The widener delays the side it's turned towards", "[synth][fx]") {
 }
 
 TEST_CASE ("Both reverbs ring out wide, stay bounded at their maximum and keep silence silent", "[synth][fx]") {
-    for (auto type : { SynthParams::ReverbType::A, SynthParams::ReverbType::B }) {
+    for (auto type : { SynthParams::ReverbType::Drift, SynthParams::ReverbType::Abyss }) {
         CAPTURE ((int) type);
         auto s = plainSettings();
         s.fx.reverbType = type;
@@ -635,7 +635,7 @@ TEST_CASE ("Turning reverb Size while it rings glides without clicks", "[synth][
     // high-pass (the 4th difference, +24 dB/octave) with the steady tail's. Size changes glide,
     // which bends the tail's pitch for a moment; that raises the high-pass a little, a click
     // raises it a lot.
-    for (auto type : { SynthParams::ReverbType::A, SynthParams::ReverbType::B }) {
+    for (auto type : { SynthParams::ReverbType::Drift, SynthParams::ReverbType::Abyss }) {
         CAPTURE ((int) type);
         auto s = plainSettings();
         s.fx.reverbType = type;
@@ -699,10 +699,10 @@ TEST_CASE ("The synth comes out in stereo, and switching it off clears the effec
     REQUIRE (rms (rig.render (s, 0.5)) == 0.0f); // nothing left over
 }
 
-TEST_CASE ("Reverb levels for the A/B", "[.synth-reverb-level]") {
+TEST_CASE ("Reverb levels, to match the two types", "[.synth-reverb-level]") {
     // Pink-ish noise bursts through each reverb at default settings; prints the wet level so the
     // two can be matched (SynthFx::kCloudGain / kGalacticGain).
-    for (auto type : { SynthParams::ReverbType::A, SynthParams::ReverbType::B }) {
+    for (auto type : { SynthParams::ReverbType::Drift, SynthParams::ReverbType::Abyss }) {
         auto s = plainSettings();
         s.fx.reverbType = type;
         s.fx.reverbMix = 1.0f;
@@ -715,7 +715,7 @@ TEST_CASE ("Reverb levels for the A/B", "[.synth-reverb-level]") {
             in[i] = (i / 24000) % 2 == 0 ? lp * 3.0f : 0.0f; // half-second bursts
         }
         const auto out = runFx (fx, s, in);
-        printf ("reverb %s: in %.4f, out L %.4f R %.4f\n", type == SynthParams::ReverbType::A ? "A" : "B",
+        printf ("reverb %s: in %.4f, out L %.4f R %.4f\n", type == SynthParams::ReverbType::Drift ? "Drift" : "Abyss",
                 rms (in, 48000), rms (out.l, 48000), rms (out.r, 48000));
     }
 }
@@ -736,7 +736,7 @@ TEST_CASE ("Synth CPU use", "[.synth-cpu]") {
         printf ("%-18s %5.1f%% of one core\n", SynthParams::modelNames()[model].toRawUTF8(), ms / 10000.0 * 100.0);
     }
     // The effects on top of the default oscillator, with each reverb.
-    for (auto type : { SynthParams::ReverbType::A, SynthParams::ReverbType::B }) {
+    for (auto type : { SynthParams::ReverbType::Drift, SynthParams::ReverbType::Abyss }) {
         Rig rig (48000.0, 256);
         auto s = plainSettings();
         s.osc[0].model = SynthParams::kDefaultModel;
@@ -749,7 +749,7 @@ TEST_CASE ("Synth CPU use", "[.synth-cpu]") {
         const auto t0 = juce::Time::getMillisecondCounterHiRes();
         rig.render (s, 10.0);
         const double ms = juce::Time::getMillisecondCounterHiRes() - t0;
-        printf ("1 voice + fx, reverb %s %5.1f%% of one core\n", type == SynthParams::ReverbType::A ? "A" : "B",
+        printf ("1 voice + fx, reverb %s %5.1f%% of one core\n", type == SynthParams::ReverbType::Drift ? "Drift" : "Abyss",
                 ms / 10000.0 * 100.0);
     }
 }

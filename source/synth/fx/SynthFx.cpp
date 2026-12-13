@@ -35,7 +35,7 @@ void SynthFx::process (const SynthParams::SynthSettings& s, const float* mono, f
     // Reverb: low cut -> pre-delay -> the selected reverb, mixed back in.
     if (f.reverbType != activeReverb) {
         activeReverb = f.reverbType;
-        if (activeReverb == SynthParams::ReverbType::A) cloud->reset();
+        if (activeReverb == SynthParams::ReverbType::Drift) cloud->reset();
         else galactic->reset();
     }
     lowCutL.setCutoff (f.reverbLowCut, (float) kSampleRate);
@@ -52,7 +52,7 @@ void SynthFx::process (const SynthParams::SynthSettings& s, const float* mono, f
     }
 
     float gain;
-    if (activeReverb == SynthParams::ReverbType::A) {
+    if (activeReverb == SynthParams::ReverbType::Drift) {
         cloud->setControls ({ f.reverbSize, f.reverbDecay, f.reverbTone, f.reverbMod });
         cloud->process (sendL, sendR, wetL, wetR, n);
         gain = kCloudGain;

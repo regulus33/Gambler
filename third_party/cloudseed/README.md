@@ -1,6 +1,6 @@
-# CloudSeedCore (reverb A)
+# CloudSeedCore (the "Drift" reverb)
 
-One of the two reverbs being compared in the built-in synth: the core DSP of Ghost Note Audio's
+One of the built-in synth's two reverb types ("Drift"): the core DSP of Ghost Note Audio's
 **Cloud Seed 2**, MIT licensed (see `LICENSE` and the notice at the top of every file). Credit to
 Ghost Note Audio as the original author, as the upstream readme asks.
 

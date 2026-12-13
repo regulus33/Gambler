@@ -75,8 +75,9 @@ namespace SynthParams {
     constexpr int kDefaultDelayDivision = 6; // 1/8D
 
     enum class DelayStyle { Stereo = 0, PingPong = 1 };
-    // Temporary while the two reverbs are compared by ear (docs/TODO.md, chunk 3).
-    enum class ReverbType { A = 0, B = 1 };
+    // Drift: smooth, slowly moving wash (CloudReverb). Abyss: dark, bottomless space that never
+    // fades at full decay (GalacticReverb).
+    enum class ReverbType { Drift = 0, Abyss = 1 };
 
     struct Adsr {
         float attack = 0.005f, decay = 0.3f, sustain = 0.7f, release = 0.4f; // seconds, sustain 0..1
@@ -104,7 +105,7 @@ namespace SynthParams {
             float delayFeedback = 0.4f, delayTone = 0.6f, delayMix = 0.0f; // 0..0.95, 0..1, 0..1
             DelayStyle delayStyle = DelayStyle::Stereo;
             float widenMs = 0.0f, widenMix = 1.0f;                           // -200..200 (- = left), 0..1
-            ReverbType reverbType = ReverbType::A;
+            ReverbType reverbType = ReverbType::Drift;
             float reverbSize = 0.7f, reverbDecay = 0.7f, reverbTone = 0.5f, reverbMod = 0.4f; // 0..1
             float reverbPredelayMs = 20.0f, reverbLowCut = 120.0f, reverbMix = 0.3f;         // ms, Hz, 0..1
         } fx;
@@ -172,7 +173,7 @@ namespace SynthParams {
         addFloat (ID::WIDEN_OFFSET, "Widener offset", { -200.0f, 200.0f, 0.1f }, f.widenMs);
         addFloat (ID::WIDEN_MIX, "Widener mix", { 0.0f, 1.0f }, f.widenMix);
         layout.add (std::make_unique<AudioParameterChoice> (ParameterID { ID::REVERB_TYPE, v }, "Reverb type",
-                                                            StringArray { "A", "B" }, 0));
+                                                            StringArray { "Drift", "Abyss" }, 0));
         addFloat (ID::REVERB_SIZE, "Reverb size", { 0.0f, 1.0f }, f.reverbSize);
         addFloat (ID::REVERB_DECAY, "Reverb decay", { 0.0f, 1.0f }, f.reverbDecay);
         addFloat (ID::REVERB_TONE, "Reverb tone", { 0.0f, 1.0f }, f.reverbTone);
@@ -219,7 +220,7 @@ namespace SynthParams {
             e.push_back ({ "Delay", ID::DELAY_MIX, "Mix", "pct" });
             e.push_back ({ "Widener", ID::WIDEN_OFFSET, "Offset", "side" });
             e.push_back ({ "Widener", ID::WIDEN_MIX, "Mix", "pct" });
-            e.push_back ({ "Reverb", ID::REVERB_TYPE, "A/B", "choice" });
+            e.push_back ({ "Reverb", ID::REVERB_TYPE, "Type", "choice" });
             e.push_back ({ "Reverb", ID::REVERB_SIZE, "Size", "pct" });
             e.push_back ({ "Reverb", ID::REVERB_DECAY, "Decay", "pct" });
             e.push_back ({ "Reverb", ID::REVERB_TONE, "Tone", "pct" });
@@ -315,7 +316,7 @@ namespace SynthParams {
             f.delayMix = fx.delayMix->load();
             f.widenMs = fx.widenOffset->load();
             f.widenMix = fx.widenMix->load();
-            f.reverbType = fx.reverbType->load() > 0.5f ? ReverbType::B : ReverbType::A;
+            f.reverbType = fx.reverbType->load() > 0.5f ? ReverbType::Abyss : ReverbType::Drift;
             f.reverbSize = fx.reverbSize->load();
             f.reverbDecay = fx.reverbDecay->load();
             f.reverbTone = fx.reverbTone->load();

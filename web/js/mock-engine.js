@@ -303,7 +303,7 @@
       add('Delay', 'dly_mix', 'Mix', 'pct', 0, 1, 0);
       add('Widener', 'wide_offset', 'Offset', 'side', -200, 200, 0);
       add('Widener', 'wide_mix', 'Mix', 'pct', 0, 1, 1);
-      add('Reverb', 'rev_type', 'A/B', 'choice', 0, 1, 0, ['A', 'B']);
+      add('Reverb', 'rev_type', 'Type', 'choice', 0, 1, 0, ['Drift', 'Abyss']);
       add('Reverb', 'rev_size', 'Size', 'pct', 0, 1, 0.7);
       add('Reverb', 'rev_decay', 'Decay', 'pct', 0, 1, 0.7);
       add('Reverb', 'rev_tone', 'Tone', 'pct', 0, 1, 0.5);
