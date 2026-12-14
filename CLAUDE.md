@@ -13,6 +13,7 @@ cmake --build build --target Gambler2_Standalone         # also Gambler2_AU / _V
 cmake --build build --target Tests && ./build/Tests      # Catch2; all tests must pass
 ./build/Tests "[visual]"                                 # visual snapshot tests (legacy JUCE editor)
 ./build-ios.sh -s | -d [-r] [-c] [-p]                    # iPad simulator / device build → build-ios/Gambler2.xcodeproj (-p: also iPhone, local only)
+./build-ios.sh -i [--on mini] [-p]                       # device build, then install + launch on the connected iPad/iPhone (no Xcode); ask first if the user may be using the device
 ./scripts/pluginval.sh                                   # plugin validation of the VST3
 open web/index.html                                      # UI in a browser against the mock engine
 ```
