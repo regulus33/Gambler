@@ -1,5 +1,6 @@
 #pragma once
 
+#include "SynthMod.h"
 #include "SynthParams.h"
 #include "SynthVoice.h"
 #include "fx/SynthFx.h"
@@ -46,6 +47,7 @@ public:
                   const juce::MidiBuffer& midi) noexcept;
 
     // Exposed for tests.
+    const SynthParams::SynthSettings& lastModulatedSettings() const noexcept { return modulated; }
     void noteOn (int note) noexcept;
     void noteOff (int note) noexcept;
     void allNotesOff() noexcept;
@@ -60,6 +62,8 @@ private:
 
     std::array<SynthVoice, kMaxVoices> voices;
     std::unique_ptr<SynthFx> fx;
+    SynthMod modulation;
+    SynthParams::SynthSettings modulated; // this engine block's settings, after the LFOs
     bool wasOn = false;
     SynthParams::Mode mode = SynthParams::Mode::Mono;
     juce::uint32 noteCounter = 0;

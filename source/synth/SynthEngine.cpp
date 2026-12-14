@@ -22,6 +22,7 @@ void SynthEngine::prepare (double deviceSampleRate, int maxBlockSize) {
 void SynthEngine::reset() {
     for (auto& v : voices) v.reset();
     fx->reset();
+    modulation.reset();
     interpolatorL.reset();
     interpolatorR.reset();
     fifoCount = 0;
@@ -32,13 +33,16 @@ void SynthEngine::noteOn (int note) noexcept {
         auto* v = voiceForNewNote();
         v->start (note);
         v->setStartOrder (++noteCounter);
+        modulation.noteStarted();
         return;
     }
     auto& v = voices[0];
-    if (mode == SynthParams::Mode::Legato && v.isHeld())
+    if (mode == SynthParams::Mode::Legato && v.isHeld()) {
         v.glideTo (note);
-    else
+    } else {
         v.start (note);
+        modulation.noteStarted();
+    }
     v.setStartOrder (++noteCounter);
 }
 
@@ -82,9 +86,14 @@ void SynthEngine::handle (const juce::MidiMessage& m) noexcept {
     else if (m.isAllNotesOff() || m.isAllSoundOff()) allNotesOff();
 }
 
-void SynthEngine::renderInternal (const SynthParams::SynthSettings& s, int offset) noexcept {
+void SynthEngine::renderInternal (const SynthParams::SynthSettings& settings, int offset) noexcept {
+    modulation.process (settings, modulated);
+    const auto& s = modulated;
     float mono[kBlockSize] {};
-    for (auto& v : voices) v.render (s, mono);
+    for (auto& v : voices) {
+        v.setEnvelopes (s);
+        v.render (s, mono);
+    }
     for (float& x : mono) x *= s.volume;
     fx->process (s, mono, fifoL.data() + offset, fifoR.data() + offset, kBlockSize);
 }
@@ -119,7 +128,6 @@ void SynthEngine::process (const SynthParams::SynthSettings& s, juce::AudioBuffe
         return;
     }
     wasOn = true;
-    for (auto& v : voices) v.setEnvelopes (s);
 
     auto events = midi.begin();
     const auto end = midi.end();

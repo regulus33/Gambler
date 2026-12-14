@@ -334,6 +334,16 @@ juce::var UiBridge::synthState() const {
     }
     synth->setProperty ("patches", patches);
     synth->setProperty ("patch", patch);
+
+    // what the mod matrix can move: a row's target value n is modTargets[n - 1]
+    juce::Array<juce::var> targets;
+    for (const auto& t : SynthParams::modTargets()) {
+        auto* o = new juce::DynamicObject();
+        o->setProperty ("id", t.id);
+        o->setProperty ("label", t.label);
+        targets.add (juce::var (o));
+    }
+    synth->setProperty ("modTargets", targets);
     return juce::var (synth);
 }
 

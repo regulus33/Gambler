@@ -46,6 +46,10 @@ namespace SynthParams {
         inline const juce::String REVERB_PREDELAY = "rev_predelay";
         inline const juce::String REVERB_LOWCUT = "rev_lowcut";
         inline const juce::String REVERB_MIX = "rev_mix";
+
+        // LFOs (lfo1_shape ...) and mod matrix rows (mod1_source ...), counted from 1.
+        inline juce::String lfo (int index, const char* name) { return "lfo" + juce::String (index + 1) + "_" + name; }
+        inline juce::String mod (int index, const char* name) { return "mod" + juce::String (index + 1) + "_" + name; }
     }
 
     constexpr int kNumOscillators = 2;
@@ -79,6 +83,39 @@ namespace SynthParams {
     // fades at full decay (GalacticReverb).
     enum class ReverbType { Drift = 0, Abyss = 1 };
 
+    constexpr int kNumLfos = 3;
+    constexpr int kNumModRows = 8;
+
+    enum class LfoShape { Sine = 0, Triangle, SawUp, SawDown, Square, SampleHold, Random };
+    inline const juce::StringArray& lfoShapeNames() {
+        static const juce::StringArray names { "Sine", "Triangle", "Saw up", "Saw down", "Square", "S&H", "Random" };
+        return names;
+    }
+    // LFO rates as note values (4/4 bars), and their length in quarter notes.
+    inline const juce::StringArray& lfoDivisionNames() {
+        static const juce::StringArray names { "1/32", "1/16T", "1/16", "1/16D", "1/8T", "1/8", "1/8D", "1/4T",
+                                               "1/4", "1/4D", "1/2", "1/2D", "1 bar", "2 bars", "4 bars", "8 bars" };
+        return names;
+    }
+    constexpr double kLfoDivisionBeats[] = { 0.125, 1.0 / 6.0, 0.25, 0.375, 1.0 / 3.0, 0.5, 0.75, 2.0 / 3.0,
+                                             1.0, 1.5, 2.0, 3.0, 4.0, 8.0, 16.0, 32.0 };
+    constexpr int kDefaultLfoDivision = 12; // 1 bar
+
+    struct LfoSettings {
+        LfoShape shape = LfoShape::Sine;
+        bool synced = true;
+        int division = kDefaultLfoDivision;
+        float hz = 1.0f;       // free rate
+        bool retrigger = false; // restart on each new note
+        float phase = 0.0f;    // start point, 0..1 of a cycle
+    };
+
+    struct ModRow {
+        int source = 0;      // 0 off, 1..kNumLfos
+        int target = 0;      // 0 none, else 1 + index into modTargets()
+        float amount = 0.5f; // -1..1 of the target's range
+    };
+
     struct Adsr {
         float attack = 0.005f, decay = 0.3f, sustain = 0.7f, release = 0.4f; // seconds, sustain 0..1
     };
@@ -110,8 +147,91 @@ namespace SynthParams {
             float reverbPredelayMs = 20.0f, reverbLowCut = 120.0f, reverbMix = 0.3f;         // ms, Hz, 0..1
         } fx;
 
-        double bpm = 120.0; // not a parameter: the processor fills in Gambler's tempo every block
+        std::array<LfoSettings, kNumLfos> lfo {};
+        std::array<ModRow, kNumModRows> mod {};
+
+        // Not parameters: the processor fills these in every block.
+        double bpm = 120.0;
+        bool playing = false; // the sequencer is running (synced LFOs restart when it starts)
     };
+
+    /**
+     * What the mod matrix can move: the synth's continuous parameters, read and written in their
+     * real units on a SynthSettings. APPEND ONLY: a row's target is saved as its position here
+     * (patches also store the ID, see PluginProcessor::applySynthPatch). Ranges must match addTo()
+     * (a test checks).
+     */
+    struct ModTarget {
+        juce::String id, label;
+        juce::NormalisableRange<float> range;
+        float (*get) (const SynthSettings&);
+        void (*set) (SynthSettings&, float);
+    };
+    inline juce::NormalisableRange<float> skewedRange (float min, float max, float centre) {
+        juce::NormalisableRange<float> r (min, max);
+        r.setSkewForCentre (centre);
+        return r;
+    }
+    inline const std::vector<ModTarget>& modTargets() {
+        static const std::vector<ModTarget> targets = [] {
+            using R = juce::NormalisableRange<float>;
+            std::vector<ModTarget> t;
+#define GAMBLER_TARGET(id, label, range, field) \
+            t.push_back ({ id, label, range, [] (const SynthSettings& s) { return (float) (s.field); }, \
+                           [] (SynthSettings& s, float v) { s.field = v; } })
+            t.push_back ({ ID::VOLUME, "Volume", R (-60.0f, 6.0f, 0.1f),
+                           [] (const SynthSettings& s) { return juce::Decibels::gainToDecibels (s.volume, -60.0f); },
+                           [] (SynthSettings& s, float v) { s.volume = juce::Decibels::decibelsToGain (v, -60.0f); } });
+#define GAMBLER_OSC_TARGETS(i) \
+            GAMBLER_TARGET (ID::osc (i, "harmonics"), "Osc harmonics", R (0.0f, 1.0f), osc[i].harmonics); \
+            GAMBLER_TARGET (ID::osc (i, "timbre"), "Osc timbre", R (0.0f, 1.0f), osc[i].timbre); \
+            GAMBLER_TARGET (ID::osc (i, "morph"), "Osc morph", R (0.0f, 1.0f), osc[i].morph); \
+            GAMBLER_TARGET (ID::osc (i, "decay"), "Osc decay", R (0.0f, 1.0f), osc[i].decay); \
+            GAMBLER_TARGET (ID::osc (i, "level"), "Osc level", R (0.0f, 1.0f), osc[i].level); \
+            GAMBLER_TARGET (ID::osc (i, "fine"), "Osc fine", R (-100.0f, 100.0f), osc[i].fine)
+            GAMBLER_OSC_TARGETS (0);
+            GAMBLER_OSC_TARGETS (1);
+#undef GAMBLER_OSC_TARGETS
+            GAMBLER_TARGET (ID::CUTOFF, "Cutoff", skewedRange (20.0f, 20000.0f, 1000.0f), cutoff);
+            GAMBLER_TARGET (ID::RESONANCE, "Resonance", R (0.0f, 1.0f), resonance);
+            GAMBLER_TARGET (ID::DRIVE, "Drive", R (1.0f, 10.0f), drive);
+            GAMBLER_TARGET (ID::ENV_AMOUNT, "Filter env amount", R (-1.0f, 1.0f), envAmount);
+            const auto time = skewedRange (0.001f, 10.0f, 0.5f);
+            GAMBLER_TARGET (ID::FILTER_ENV[0], "Filter env attack", time, filterEnv.attack);
+            GAMBLER_TARGET (ID::FILTER_ENV[1], "Filter env decay", time, filterEnv.decay);
+            GAMBLER_TARGET (ID::FILTER_ENV[2], "Filter env sustain", R (0.0f, 1.0f), filterEnv.sustain);
+            GAMBLER_TARGET (ID::FILTER_ENV[3], "Filter env release", time, filterEnv.release);
+            GAMBLER_TARGET (ID::AMP_ENV[0], "Amp attack", time, ampEnv.attack);
+            GAMBLER_TARGET (ID::AMP_ENV[1], "Amp decay", time, ampEnv.decay);
+            GAMBLER_TARGET (ID::AMP_ENV[2], "Amp sustain", R (0.0f, 1.0f), ampEnv.sustain);
+            GAMBLER_TARGET (ID::AMP_ENV[3], "Amp release", time, ampEnv.release);
+            GAMBLER_TARGET (ID::DELAY_FEEDBACK, "Delay feedback", R (0.0f, 0.95f), fx.delayFeedback);
+            GAMBLER_TARGET (ID::DELAY_TONE, "Delay tone", R (0.0f, 1.0f), fx.delayTone);
+            GAMBLER_TARGET (ID::DELAY_MIX, "Delay mix", R (0.0f, 1.0f), fx.delayMix);
+            GAMBLER_TARGET (ID::WIDEN_OFFSET, "Widener offset", R (-200.0f, 200.0f, 0.1f), fx.widenMs);
+            GAMBLER_TARGET (ID::WIDEN_MIX, "Widener mix", R (0.0f, 1.0f), fx.widenMix);
+            GAMBLER_TARGET (ID::REVERB_SIZE, "Reverb size", R (0.0f, 1.0f), fx.reverbSize);
+            GAMBLER_TARGET (ID::REVERB_DECAY, "Reverb decay", R (0.0f, 1.0f), fx.reverbDecay);
+            GAMBLER_TARGET (ID::REVERB_TONE, "Reverb tone", R (0.0f, 1.0f), fx.reverbTone);
+            GAMBLER_TARGET (ID::REVERB_MOD, "Reverb modulation", R (0.0f, 1.0f), fx.reverbMod);
+            GAMBLER_TARGET (ID::REVERB_PREDELAY, "Reverb pre-delay", skewedRange (0.0f, 500.0f, 80.0f), fx.reverbPredelayMs);
+            GAMBLER_TARGET (ID::REVERB_LOWCUT, "Reverb low cut", skewedRange (20.0f, 1000.0f, 150.0f), fx.reverbLowCut);
+            GAMBLER_TARGET (ID::REVERB_MIX, "Reverb mix", R (0.0f, 1.0f), fx.reverbMix);
+#undef GAMBLER_TARGET
+            // the oscillator labels, with their numbers
+            for (auto& target : t)
+                for (int i = 0; i < kNumOscillators; ++i)
+                    if (target.id.startsWith ("osc" + juce::String (i + 1) + "_"))
+                        target.label = "Osc " + juce::String (i + 1) + " " + target.id.fromFirstOccurrenceOf ("_", false, false);
+            return t;
+        }();
+        return targets;
+    }
+    inline juce::StringArray modTargetNames() {
+        juce::StringArray names { "None" };
+        for (const auto& t : modTargets()) names.add (t.label);
+        return names;
+    }
 
     // Adds the synth's parameters to a layout (the standalone's only).
     inline void addTo (juce::AudioProcessorValueTreeState::ParameterLayout& layout) {
@@ -181,6 +301,34 @@ namespace SynthParams {
         addFloat (ID::REVERB_PREDELAY, "Reverb pre-delay", skewed (0.0f, 500.0f, 80.0f), f.reverbPredelayMs);
         addFloat (ID::REVERB_LOWCUT, "Reverb low cut", skewed (20.0f, 1000.0f, 150.0f), f.reverbLowCut);
         addFloat (ID::REVERB_MIX, "Reverb mix", { 0.0f, 1.0f }, f.reverbMix);
+
+        for (int i = 0; i < kNumLfos; ++i) {
+            const auto n = "LFO " + String (i + 1) + " ";
+            const LfoSettings l;
+            layout.add (std::make_unique<AudioParameterChoice> (ParameterID { ID::lfo (i, "shape"), v }, n + "shape",
+                                                                lfoShapeNames(), (int) l.shape));
+            layout.add (std::make_unique<AudioParameterChoice> (ParameterID { ID::lfo (i, "sync"), v }, n + "rate mode",
+                                                                StringArray { "Hz", "Sync" }, l.synced ? 1 : 0));
+            layout.add (std::make_unique<AudioParameterChoice> (ParameterID { ID::lfo (i, "rate"), v }, n + "rate",
+                                                                lfoDivisionNames(), l.division));
+            addFloat (ID::lfo (i, "hz"), n + "free rate", skewed (0.05f, 20.0f, 1.0f), l.hz);
+            layout.add (std::make_unique<AudioParameterChoice> (ParameterID { ID::lfo (i, "retrig"), v }, n + "retrigger",
+                                                                StringArray { "Free", "Note" }, l.retrigger ? 1 : 0));
+            addFloat (ID::lfo (i, "phase"), n + "phase", { 0.0f, 1.0f }, l.phase);
+        }
+        const auto sources = [] {
+            StringArray s { "Off" };
+            for (int i = 0; i < kNumLfos; ++i) s.add ("LFO " + String (i + 1));
+            return s;
+        }();
+        for (int i = 0; i < kNumModRows; ++i) {
+            const auto n = "Mod " + String (i + 1) + " ";
+            const ModRow r;
+            layout.add (std::make_unique<AudioParameterChoice> (ParameterID { ID::mod (i, "source"), v }, n + "source", sources, r.source));
+            layout.add (std::make_unique<AudioParameterChoice> (ParameterID { ID::mod (i, "target"), v }, n + "target",
+                                                                modTargetNames(), r.target));
+            addFloat (ID::mod (i, "amount"), n + "amount", { -1.0f, 1.0f }, r.amount);
+        }
     }
 
     // How the UI lists the parameters: group, parameter ID, short label and display unit.
@@ -228,6 +376,21 @@ namespace SynthParams {
             e.push_back ({ "Reverb", ID::REVERB_PREDELAY, "Pre-delay", "ms" });
             e.push_back ({ "Reverb", ID::REVERB_LOWCUT, "Low cut", "hz" });
             e.push_back ({ "Reverb", ID::REVERB_MIX, "Mix", "pct" });
+            for (int i = 0; i < kNumLfos; ++i) {
+                const auto g = "LFO " + juce::String (i + 1);
+                e.push_back ({ g, ID::lfo (i, "shape"), "Shape", "choice" });
+                e.push_back ({ g, ID::lfo (i, "sync"), "Sync", "choice" });
+                e.push_back ({ g, ID::lfo (i, "rate"), "Rate", "choice" });
+                e.push_back ({ g, ID::lfo (i, "hz"), "Rate", "hzlfo" });
+                e.push_back ({ g, ID::lfo (i, "retrig"), "Retrigger", "choice" });
+                e.push_back ({ g, ID::lfo (i, "phase"), "Phase", "deg" });
+            }
+            for (int i = 0; i < kNumModRows; ++i) {
+                const auto g = "Mod " + juce::String (i + 1);
+                e.push_back ({ g, ID::mod (i, "source"), "Source", "choice" });
+                e.push_back ({ g, ID::mod (i, "target"), "Target", "choice" });
+                e.push_back ({ g, ID::mod (i, "amount"), "Amount", "bipolar" });
+            }
             return e;
         }();
         return entries;
@@ -242,6 +405,8 @@ namespace SynthParams {
         if (unit == "cents") return (v > 0.0f ? "+" : "") + String (juce::roundToInt (v)) + " ct";
         if (unit == "hz") return v >= 1000.0f ? String (v / 1000.0f, 2) + " kHz" : String (juce::roundToInt (v)) + " Hz";
         if (unit == "x") return String (v, 1) + "x";
+        if (unit == "hzlfo") return v < 1.0f ? String (v, 2) + " Hz" : String (v, 1) + " Hz";
+        if (unit == "deg") return String (juce::roundToInt (v * 360.0f)) + juce::String::fromUTF8 ("\u00b0");
         if (unit == "ms") return String (juce::roundToInt (v)) + " ms";
         if (unit == "side") {
             const int ms = juce::roundToInt (std::abs (v));
@@ -280,6 +445,11 @@ namespace SynthParams {
                    p (ID::DELAY_MIX), p (ID::WIDEN_OFFSET), p (ID::WIDEN_MIX), p (ID::REVERB_TYPE),
                    p (ID::REVERB_SIZE), p (ID::REVERB_DECAY), p (ID::REVERB_TONE), p (ID::REVERB_MOD),
                    p (ID::REVERB_PREDELAY), p (ID::REVERB_LOWCUT), p (ID::REVERB_MIX) };
+            for (int i = 0; i < kNumLfos; ++i)
+                lfo[(size_t) i] = { p (ID::lfo (i, "shape")), p (ID::lfo (i, "sync")), p (ID::lfo (i, "rate")),
+                                    p (ID::lfo (i, "hz")), p (ID::lfo (i, "retrig")), p (ID::lfo (i, "phase")) };
+            for (int i = 0; i < kNumModRows; ++i)
+                mod[(size_t) i] = { p (ID::mod (i, "source")), p (ID::mod (i, "target")), p (ID::mod (i, "amount")) };
         }
 
         bool valid() const noexcept { return on != nullptr; }
@@ -324,6 +494,24 @@ namespace SynthParams {
             f.reverbPredelayMs = fx.reverbPredelay->load();
             f.reverbLowCut = fx.reverbLowCut->load();
             f.reverbMix = fx.reverbMix->load();
+
+            for (size_t i = 0; i < lfo.size(); ++i) {
+                const auto& a = lfo[i];
+                auto& l = s.lfo[i];
+                l.shape = static_cast<LfoShape> (juce::jlimit (0, lfoShapeNames().size() - 1, (int) std::lround (a.shape->load())));
+                l.synced = a.sync->load() > 0.5f;
+                l.division = juce::jlimit (0, lfoDivisionNames().size() - 1, (int) std::lround (a.rate->load()));
+                l.hz = a.hz->load();
+                l.retrigger = a.retrig->load() > 0.5f;
+                l.phase = a.phase->load();
+            }
+            const int numTargets = (int) modTargets().size();
+            for (size_t i = 0; i < mod.size(); ++i) {
+                auto& r = s.mod[i];
+                r.source = juce::jlimit (0, kNumLfos, (int) std::lround (mod[i].source->load()));
+                r.target = juce::jlimit (0, numTargets, (int) std::lround (mod[i].target->load()));
+                r.amount = mod[i].amount->load();
+            }
         }
 
     private:
@@ -340,5 +528,9 @@ namespace SynthParams {
             P delayTime, delayFeedback, delayTone, delayStyle, delayMix, widenOffset, widenMix, reverbType,
               reverbSize, reverbDecay, reverbTone, reverbMod, reverbPredelay, reverbLowCut, reverbMix;
         } fx {};
+        struct LfoPtrs { P shape, sync, rate, hz, retrig, phase; };
+        struct ModPtrs { P source, target, amount; };
+        std::array<LfoPtrs, kNumLfos> lfo {};
+        std::array<ModPtrs, kNumModRows> mod {};
     };
 }

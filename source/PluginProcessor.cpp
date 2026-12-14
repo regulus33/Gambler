@@ -237,6 +237,7 @@ void PluginProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Midi
         synthParams->read (synthSettings);
         const double dawBpm = computeCurrentDawBpm(); // 0 unless synced to a host that reports one
         synthSettings.bpm = dawBpm > 0.0 ? dawBpm : clock.getBpm();
+        synthSettings.playing = sequencerState.load() == PlaybackState::Playing;
         synth->process (synthSettings, buffer, midiMessages);
     }
 }
@@ -1004,6 +1005,10 @@ std::unique_ptr<juce::XmlElement> PluginProcessor::getSynthPatchXml() const {
             auto* p = patch->createNewChildElement ("Param");
             p->setAttribute ("id", entry.id);
             p->setAttribute ("value", (double) value->load());
+            // a mod row's target also by ID, so the patch survives targets being added
+            const int target = (int) std::lround (value->load());
+            if (entry.id.endsWith ("_target") && target > 0 && target <= (int) SynthParams::modTargets().size())
+                p->setAttribute ("targetId", SynthParams::modTargets()[(size_t) target - 1].id);
         }
     }
     return patch;
@@ -1016,7 +1021,13 @@ void PluginProcessor::applySynthPatch (const juce::XmlElement& patch) {
         auto* saved = patch.getChildByAttribute ("id", entry.id);
         auto* param = dynamic_cast<juce::RangedAudioParameter*> (apvts.getParameter (entry.id));
         if (saved == nullptr || param == nullptr) continue;
-        param->setValueNotifyingHost (param->convertTo0to1 ((float) saved->getDoubleAttribute ("value")));
+        float value = (float) saved->getDoubleAttribute ("value");
+        if (const auto targetId = saved->getStringAttribute ("targetId"); targetId.isNotEmpty()) {
+            const auto& targets = SynthParams::modTargets();
+            const auto found = std::find_if (targets.begin(), targets.end(), [&] (const auto& t) { return t.id == targetId; });
+            value = found == targets.end() ? 0.0f : (float) (std::distance (targets.begin(), found) + 1);
+        }
+        param->setValueNotifyingHost (param->convertTo0to1 (value));
     }
 }
 

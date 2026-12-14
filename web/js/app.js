@@ -293,6 +293,8 @@
   // tabs, voice mode) over one of three tabs, each two rows of cards. Everything fits without
   // scrolling. Built once from state.synth.params; renders then only update values.
   // Cards take a note colour (S.colours index) so the page follows the user's colours.
+  const LFO_PC = [1, 3, 6]; // each LFO's colour: note colours, like the cards
+  const MOD_ROWS = 8;
   const SYNTH_TABS = {
     osc: [
       [{ title: 'Oscillator 1', pc: 0, ids: ['osc1_model', 'osc1_harmonics', 'osc1_timbre', 'osc1_morph', 'osc1_decay', 'osc1_octave', 'osc1_fine', 'osc1_level'] }],
@@ -308,9 +310,14 @@
        { title: 'Widener', pc: 11, ids: ['wide_offset', 'wide_mix'] }],
       [{ title: 'Reverb', pc: 7, ids: ['rev_type', 'rev_size', 'rev_decay', 'rev_tone', 'rev_mod', 'rev_predelay', 'rev_lowcut', 'rev_mix'] }],
     ],
+    mod: [
+      [1, 2, 3].map((n) => ({ title: 'LFO ' + n, pc: LFO_PC[n - 1], lfo: n, ids: [] })),
+      [{ title: 'Mod matrix', pc: 10, matrix: true, ids: [] }],
+    ],
   };
   // Short labels where the engine's would crowd a knob.
-  const SYNTH_LABELS = { flt_res: 'Reso', flt_env: 'Env amt', rev_mod: 'Mod', rev_predelay: 'Pre-delay', synth_volume: 'Volume', dly_time: 'Time' };
+  const SYNTH_LABELS = { flt_res: 'Reso', flt_env: 'Env amt', rev_mod: 'Mod', rev_predelay: 'Pre-delay', synth_volume: 'Volume', dly_time: 'Time',
+    lfo1_retrig: 'Retrig', lfo2_retrig: 'Retrig', lfo3_retrig: 'Retrig' };
   // Knobs whose zero sits in the middle.
   const BIPOLAR = new Set(['flt_env', 'osc1_fine', 'osc2_fine', 'wide_offset']);
   // The oscillator models, grouped for the picker (indices into the engine's model list).
@@ -326,7 +333,8 @@
   ui.synthTab = 'osc';
   try { if (SYNTH_TABS[localStorage.getItem('gambler.synthTab')]) ui.synthTab = localStorage.getItem('gambler.synthTab'); } catch (e) { /* storage unavailable */ }
 
-  const synthCtl = {};   // id -> { update(param) }
+  const synthCtl = {};   // id -> { update(param), root? }
+  let synthById = {};    // the latest synth params by id
   let synthBuilt = false;
 
   // Knob geometry: a 270-degree sweep from bottom left to bottom right.
@@ -394,7 +402,7 @@
       const step = { ArrowUp: 0.01, ArrowRight: 0.01, ArrowDown: -0.01, ArrowLeft: -0.01 }[e.key];
       if (step) { e.preventDefault(); set(last.norm + step * (e.shiftKey ? 0.1 : 1)); local = null; }
     });
-    return { update: (q) => { last = q; if (local == null) show(q.norm, q.text); else text.textContent = q.text; } };
+    return { root, update: (q) => { last = q; if (local == null) show(q.norm, q.text); else text.textContent = q.text; } };
   }
 
   // Choices: a stepper (several values in order), or a stack of buttons (two or three).
@@ -448,6 +456,136 @@
     return { update: (q) => { last = q; $('b', btn).textContent = q.text; btn.setAttribute('aria-label', q.group + ' model: ' + q.text); } };
   }
 
+  // An LFO's shape as a small picture: tap it for the next shape (Shift: the previous one).
+  const LFO_SHAPES = [
+    (x) => Math.sin(2 * Math.PI * x),
+    (x) => (x < 0.25 ? 4 * x : x < 0.75 ? 2 - 4 * x : 4 * x - 4),
+    (x) => 2 * x - 1,
+    (x) => 1 - 2 * x,
+    (x) => (x < 0.5 ? 1 : -1),
+    (x) => [0.6, -0.3, 0.9, -0.8, 0.2, -0.5, 0.7, -0.1][Math.floor(x * 8) % 8],
+    (x) => { const k = [0.6, -0.3, 0.9, -0.8, 0.2, -0.5, 0.7, -0.1, 0.6]; const i = Math.floor(x * 8); const t = x * 8 - i; return k[i] + (k[i + 1] - k[i]) * (0.5 - 0.5 * Math.cos(Math.PI * t)); },
+  ];
+  function makeShape(n, parent) {
+    const id = 'lfo' + n + '_shape';
+    const root = parent.appendChild(el('div', 'ctl lfo-shape'));
+    root.innerHTML = '<span class="ctl-label">Shape</span><button class="lfo-wave"><svg viewBox="0 0 100 50" preserveAspectRatio="none">' +
+      '<line class="lfo-axis" x1="0" y1="25" x2="100" y2="25"/><path class="env-line"/></svg></button><b class="ctl-value"></b>';
+    const btn = $('button', root), line = $('.env-line', root);
+    let last = null;
+    btn.addEventListener('click', (e) => {
+      if (!last) return;
+      const count = last.choices.length;
+      send('setSynthParam', { id, value: (last.value + (e.shiftKey ? count - 1 : 1)) % count });
+    });
+    return {
+      update: (byId) => {
+        last = byId[id];
+        const phase = byId['lfo' + n + '_phase'].value;
+        const f = LFO_SHAPES[last.value] || LFO_SHAPES[0];
+        const pts = [];
+        for (let i = 0; i <= 96; i++) { const x = i / 96; pts.push([2 + x * 96, 25 - 21 * f(((x * 2 + phase) % 1 + 1) % 1)]); } // two cycles
+        line.setAttribute('d', 'M' + pts.map((q) => q[0].toFixed(1) + ' ' + q[1].toFixed(1)).join('L'));
+        $('.ctl-value', root).textContent = last.text;
+        btn.setAttribute('aria-label', 'LFO ' + n + ' shape: ' + last.text + '. Tap for the next shape');
+      },
+    };
+  }
+
+  // A flat horizontal bar for a mod row's amount: drag sideways (the full width is the full range),
+  // double-tap for the default. Bipolar: it fills from the middle.
+  function makeBar(p, parent) {
+    const root = parent.appendChild(el('div', 'mod-amount'));
+    root.innerHTML = '<div class="bar-track" role="slider" tabindex="0"><div class="bar-fill"></div><b class="ctl-value"></b></div>';
+    const track = $('.bar-track', root), fill = $('.bar-fill', root), text = $('.ctl-value', root);
+    track.setAttribute('aria-label', p.group + ' amount');
+    let last = p, local = null, drag = null, lastTap = 0;
+    const show = (norm, label) => {
+      const a = Math.min(norm, 0.5), b = Math.max(norm, 0.5);
+      fill.style.left = a * 100 + '%';
+      fill.style.width = (b - a) * 100 + '%';
+      text.textContent = label;
+      track.setAttribute('aria-valuetext', label);
+    };
+    const set = (norm) => { local = clamp(norm, 0, 1); show(local, last.text); send('setSynthParam', { id: p.id, norm: local }); };
+    track.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      const now = Date.now();
+      if (now - lastTap < 300 && last.def != null) { lastTap = 0; set(last.def); local = null; return; }
+      lastTap = now;
+      track.setPointerCapture(e.pointerId);
+      drag = { x: e.clientX, norm: last.norm, w: track.clientWidth || 100 };
+    });
+    track.addEventListener('pointermove', (e) => {
+      if (!drag) return;
+      set(drag.norm + (e.clientX - drag.x) / drag.w / ((e.shiftKey || e.altKey) ? 5 : 1));
+    });
+    const end = () => { drag = null; local = null; };
+    track.addEventListener('pointerup', end);
+    track.addEventListener('pointercancel', end);
+    track.addEventListener('keydown', (e) => {
+      const step = { ArrowRight: 0.01, ArrowUp: 0.01, ArrowLeft: -0.01, ArrowDown: -0.01 }[e.key];
+      if (step) { e.preventDefault(); set(last.norm + step); local = null; }
+    });
+    return { update: (q) => { last = q; if (local == null) show(q.norm, q.text); else text.textContent = q.text; } };
+  }
+
+  // One mod matrix row: which LFO (or off), what it moves, and how far.
+  function makeModRow(n, byId, parent) {
+    const row = parent.appendChild(el('div', 'mod-row'));
+    row.appendChild(el('span', 'mod-num')).textContent = n;
+    const src = row.appendChild(el('div', 'mod-src'));
+    const srcButtons = ['Off', '1', '2', '3'].map((label, i) => {
+      const b = src.appendChild(el('button', 'chip small'));
+      b.textContent = label;
+      b.setAttribute('aria-label', 'Mod ' + n + ' source: ' + (i ? 'LFO ' + i : 'off'));
+      if (i) b.style.setProperty('--c', 'var(--lfo' + i + ')');
+      b.addEventListener('click', () => send('setSynthParam', { id: 'mod' + n + '_source', value: i }));
+      return b;
+    });
+    const target = row.appendChild(el('button', 'model-btn mod-target'));
+    target.innerHTML = '<b></b>' + icons.chevDown;
+    target.addEventListener('click', () => openPopover(target, (menu) => {
+      menu.classList.add('model-menu', 'target-menu');
+      const current = S.synth.params.find((q) => q.id === 'mod' + n + '_target').value;
+      const pick = (value) => { closePopover(); send('setSynthParam', { id: 'mod' + n + '_target', value }); };
+      const none = menu.appendChild(el('button', 'chip small' + (current === 0 ? ' is-on' : '')));
+      none.textContent = 'None';
+      none.addEventListener('click', () => pick(0));
+      const groups = new Map();
+      (S.synth.modTargets || []).forEach((t, i) => {
+        const p = synthById[t.id];
+        const group = p ? p.group : '';
+        if (!groups.has(group)) groups.set(group, []);
+        groups.get(group).push([i + 1, p ? (SYNTH_LABELS[t.id] || p.label) : t.label]);
+      });
+      groups.forEach((items, group) => {
+        menu.appendChild(el('span', 'label')).textContent = group;
+        const r = menu.appendChild(el('div', 'model-row'));
+        items.forEach(([value, label]) => {
+          const b = r.appendChild(el('button', 'chip small' + (value === current ? ' is-on' : '')));
+          b.textContent = label;
+          b.addEventListener('click', () => pick(value));
+        });
+      });
+    }));
+    const amount = makeBar(byId['mod' + n + '_amount'], row);
+    return {
+      update: (byIdNow) => {
+        const s = byIdNow['mod' + n + '_source'].value;
+        const t = byIdNow['mod' + n + '_target'].value;
+        srcButtons.forEach((b, i) => b.classList.toggle('is-on', i === s));
+        const info = t > 0 && S.synth.modTargets ? S.synth.modTargets[t - 1] : null;
+        const p = info && synthById[info.id];
+        $('b', target).textContent = !info ? 'None' : p ? (p.group.startsWith('Osc') ? 'Osc ' + p.group.slice(-1) + ' ' : p.group + ' ') + (SYNTH_LABELS[info.id] || p.label).toLowerCase() : info.label;
+        target.setAttribute('aria-label', 'Mod ' + n + ' target: ' + $('b', target).textContent);
+        row.classList.toggle('is-idle', s === 0 || t === 0);
+        row.style.setProperty('--c', s > 0 ? 'var(--lfo' + s + ')' : 'var(--line)');
+        amount.update(byIdNow['mod' + n + '_amount']);
+      },
+    };
+  }
+
   // An envelope's shape from its four times/levels: segments on a square-root time scale, so
   // 1 ms and 10 s both stay visible, with the engine's analogue curves.
   function makeEnvGraph(prefix, parent) {
@@ -489,6 +627,23 @@
           c.appendChild(el('span', 'label card-title')).textContent = card.title;
           const body = c.appendChild(el('div', 'card-body'));
           if (card.env) envGraphs.push(makeEnvGraph(card.env, body));
+          if (card.lfo) {
+            const n = card.lfo;
+            c.dataset.lfo = n;
+            envGraphs.push(makeShape(n, body));
+            const rate = body.appendChild(el('div', 'lfo-rate'));
+            synthCtl['lfo' + n + '_rate'] = makeStepper(byId['lfo' + n + '_rate'], rate);
+            synthCtl['lfo' + n + '_hz'] = makeKnob(byId['lfo' + n + '_hz'], rate);
+            synthCtl['lfo' + n + '_phase'] = makeKnob(byId['lfo' + n + '_phase'], body);
+            const stack = body.appendChild(el('div', 'ctl-stack'));
+            synthCtl['lfo' + n + '_sync'] = makeToggle(byId['lfo' + n + '_sync'], stack);
+            synthCtl['lfo' + n + '_retrig'] = makeToggle(byId['lfo' + n + '_retrig'], stack);
+            envGraphs.push({ update: (b) => { rate.dataset.sync = b['lfo' + n + '_sync'].value; } });
+          }
+          if (card.matrix) {
+            body.classList.add('mod-grid');
+            for (let n = 1; n <= MOD_ROWS; n++) envGraphs.push(makeModRow(n, byId, body));
+          }
           card.ids.forEach((id) => {
             const p = byId[id];
             if (!p) return;
@@ -515,6 +670,7 @@
     const synth = S.synth;
     const byId = {};
     synth.params.forEach((p) => { byId[p.id] = p; });
+    synthById = byId;
     if (!synthBuilt) buildSynth(byId);
     $('#synth-on').classList.toggle('is-on', synth.on);
     $('#synth-on').setAttribute('aria-pressed', synth.on ? 'true' : 'false');
@@ -523,6 +679,20 @@
     $$('#synth-tabs button').forEach((b) => b.classList.toggle('is-on', b.dataset.t === ui.synthTab));
     $$('.synth-page').forEach((pg) => { pg.hidden = pg.dataset.tab !== ui.synthTab; });
     $$('.synth-card').forEach((c) => c.style.setProperty('--c', S.colours[+c.dataset.pc]));
+    LFO_PC.forEach((pc, i) => $('#synth').style.setProperty('--lfo' + (i + 1), S.colours[pc]));
+    // knobs an LFO moves: a mark in the (first) LFO's colour
+    const modulated = {};
+    for (let n = 1; n <= MOD_ROWS; n++) {
+      const src = byId['mod' + n + '_source'], tgt = byId['mod' + n + '_target'], amt = byId['mod' + n + '_amount'];
+      if (!src || !tgt || src.value === 0 || tgt.value === 0 || amt.value === 0 || !synth.modTargets) continue;
+      const info = synth.modTargets[tgt.value - 1];
+      if (info && !modulated[info.id]) modulated[info.id] = src.value;
+    }
+    Object.entries(synthCtl).forEach(([id, ctl]) => {
+      if (!ctl.root) return;
+      ctl.root.classList.toggle('is-mod', !!modulated[id]);
+      if (modulated[id]) ctl.root.style.setProperty('--mc', 'var(--lfo' + modulated[id] + ')');
+    });
     if (byId.synth_mode) $$('#synth-mode button').forEach((b, i) => b.classList.toggle('is-on', i === byId.synth_mode.value));
     Object.entries(synthCtl).forEach(([id, ctl]) => { if (byId[id]) ctl.update(byId[id]); });
     envGraphs.forEach((g) => g.update(byId));

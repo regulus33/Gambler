@@ -3,6 +3,7 @@
 #include <bridge/UiBridge.h>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
+#include <catch2/catch_approx.hpp>
 
 #include "synth/SynthEngine.h"
 
@@ -816,4 +817,233 @@ TEST_CASE ("Synth CPU use", "[.synth-cpu]") {
         printf ("1 voice + fx, reverb %s %5.1f%% of one core\n", type == SynthParams::ReverbType::Drift ? "Drift" : "Abyss",
                 ms / 10000.0 * 100.0);
     }
+}
+
+//==============================================================================
+// LFOs and mod matrix
+
+namespace {
+    // Runs the mod matrix for `seconds` and records one target's modulated value per engine block.
+    std::vector<float> modTrace (SynthMod& mod, const SynthSettings& s, const juce::String& id, double seconds) {
+        const auto& targets = SynthParams::modTargets();
+        const auto t = std::find_if (targets.begin(), targets.end(), [&] (const auto& x) { return x.id == id; });
+        REQUIRE (t != targets.end());
+        std::vector<float> trace;
+        SynthSettings out;
+        for (int i = 0; i < (int) (seconds * SynthMod::kControlRate); ++i) {
+            mod.process (s, out);
+            trace.push_back (t->get (out));
+        }
+        return trace;
+    }
+
+    int targetIndex (const juce::String& id) {
+        const auto& targets = SynthParams::modTargets();
+        for (size_t i = 0; i < targets.size(); ++i)
+            if (targets[i].id == id) return (int) i + 1;
+        return 0;
+    }
+
+    // Upward crossings of `level`, as times in seconds.
+    std::vector<double> crossings (const std::vector<float>& x, float level) {
+        std::vector<double> t;
+        for (size_t i = 1; i < x.size(); ++i)
+            if (x[i - 1] < level && x[i] >= level) t.push_back ((double) i / SynthMod::kControlRate);
+        return t;
+    }
+}
+
+TEST_CASE ("Mod targets have the same ranges as their parameters", "[synth][mod]") {
+    AsStandalone standalone;
+    PluginProcessor app;
+    for (const auto& target : SynthParams::modTargets()) {
+        INFO (target.id);
+        auto* param = dynamic_cast<juce::RangedAudioParameter*> (app.getAPVTS().getParameter (target.id));
+        REQUIRE (param != nullptr);
+        const auto& range = param->getNormalisableRange();
+        for (float x : { 0.0f, 0.2f, 0.5f, 0.8f, 1.0f })
+            REQUIRE (std::abs (range.convertFrom0to1 (x) - target.range.convertFrom0to1 (x)) <= 1.0e-3f * (range.end - range.start));
+        // and each one reads and writes its own field
+        SynthSettings s;
+        const float v = target.range.convertFrom0to1 (0.37f);
+        target.set (s, v);
+        REQUIRE (std::abs (target.get (s) - v) <= 1.0e-3f * (range.end - range.start));
+    }
+    REQUIRE (SynthParams::modTargetNames().size() == (int) SynthParams::modTargets().size() + 1);
+}
+
+TEST_CASE ("With no mod rows the settings pass through untouched", "[synth][mod]") {
+    SynthMod mod;
+    auto s = plainSettings();
+    s.cutoff = 700.0f;
+    SynthSettings out;
+    for (int i = 0; i < 1000; ++i) mod.process (s, out);
+    REQUIRE (out.cutoff == 700.0f);
+    REQUIRE (out.osc[0].timbre == s.osc[0].timbre);
+}
+
+TEST_CASE ("A synced LFO moves its target at the tempo's note value", "[synth][mod]") {
+    SynthMod mod;
+    auto s = plainSettings();
+    s.bpm = 120.0;
+    s.osc[0].timbre = 0.5f;
+    s.lfo[0].synced = true;
+    s.lfo[0].division = 8; // 1/4: two cycles a second at 120 BPM
+    s.mod[0] = { 1, targetIndex ("osc1_timbre"), 0.4f };
+
+    const auto trace = modTrace (mod, s, "osc1_timbre", 3.0);
+    const auto up = crossings (trace, 0.5f);
+    REQUIRE (up.size() >= 5);
+    for (size_t i = 2; i < up.size(); ++i) REQUIRE (std::abs ((up[i] - up[i - 1]) - 0.5) < 0.005);
+    // a sine at 40%: timbre swings 0.1..0.9
+    REQUIRE (*std::max_element (trace.begin(), trace.end()) == Catch::Approx (0.9f).margin (0.01f));
+    REQUIRE (*std::min_element (trace.begin(), trace.end()) == Catch::Approx (0.1f).margin (0.01f));
+
+    SECTION ("and follows the tempo") {
+        s.bpm = 60.0;
+        SynthMod slow;
+        const auto t = crossings (modTrace (slow, s, "osc1_timbre", 4.0), 0.5f);
+        REQUIRE (std::abs ((t.back() - t[t.size() - 2]) - 1.0) < 0.005);
+    }
+    SECTION ("a free LFO ignores the tempo") {
+        s.lfo[0].synced = false;
+        s.lfo[0].hz = 5.0f;
+        SynthMod free;
+        const auto t = crossings (modTrace (free, s, "osc1_timbre", 2.0), 0.5f);
+        REQUIRE (std::abs ((t.back() - t[t.size() - 2]) - 0.2) < 0.005);
+    }
+}
+
+TEST_CASE ("Mod rows add up and stay inside the target's range", "[synth][mod]") {
+    SynthMod mod;
+    auto s = plainSettings();
+    s.cutoff = 15000.0f;
+    s.lfo[0].shape = SynthParams::LfoShape::Square;
+    s.lfo[0].synced = false;
+    s.lfo[0].hz = 1.0f;
+    s.mod[0] = { 1, targetIndex ("flt_cutoff"), 1.0f };
+    s.mod[1] = { 1, targetIndex ("flt_cutoff"), 1.0f };
+    const auto trace = modTrace (mod, s, "flt_cutoff", 1.0);
+    REQUIRE (*std::max_element (trace.begin(), trace.end()) <= 20000.0f);
+    REQUIRE (*std::max_element (trace.begin(), trace.end()) > 19900.0f);
+    REQUIRE (*std::min_element (trace.begin(), trace.end()) == Catch::Approx (20.0f).margin (0.5f)); // two rows: -200% of the knob
+}
+
+TEST_CASE ("Negative amounts move the other way, and each LFO is its own", "[synth][mod]") {
+    SynthMod mod;
+    auto s = plainSettings();
+    s.osc[0].timbre = 0.5f;
+    s.osc[0].morph = 0.5f;
+    s.lfo[0].shape = SynthParams::LfoShape::SawUp;
+    s.lfo[0].synced = false;
+    s.lfo[0].hz = 1.0f;
+    s.mod[0] = { 1, targetIndex ("osc1_timbre"), 0.3f };
+    s.mod[1] = { 1, targetIndex ("osc1_morph"), -0.3f };
+    s.mod[2] = { 2, targetIndex ("osc1_harmonics"), 0.3f }; // LFO 2 at its defaults
+    SynthSettings out;
+    for (int i = 0; i < (int) (0.8 * SynthMod::kControlRate); ++i) mod.process (s, out); // the saw at +0.6
+    REQUIRE (out.osc[0].timbre > 0.5f);
+    REQUIRE (out.osc[0].morph < 0.5f);
+    REQUIRE (out.osc[0].timbre - 0.5f == Catch::Approx (0.5f - out.osc[0].morph).margin (1.0e-4f));
+}
+
+TEST_CASE ("Note-retriggered LFOs restart on each new note, free ones don't", "[synth][mod]") {
+    auto s = plainSettings();
+    s.osc[0].timbre = 0.5f;
+    s.lfo[0].shape = SynthParams::LfoShape::SawUp;
+    s.lfo[0].synced = false;
+    s.lfo[0].hz = 1.0f;
+    s.mod[0] = { 1, targetIndex ("osc1_timbre"), 0.5f };
+    auto runFor = [&] (SynthMod& m, double seconds) {
+        SynthSettings out;
+        for (int i = 0; i < (int) (seconds * SynthMod::kControlRate); ++i) m.process (s, out);
+        return out.osc[0].timbre;
+    };
+
+    s.lfo[0].retrigger = true;
+    SynthMod retrig;
+    runFor (retrig, 0.6);
+    retrig.noteStarted();
+    REQUIRE (runFor (retrig, 0.1) < 0.5f); // back near the start of the saw (-1 .. rising)
+
+    s.lfo[0].retrigger = false;
+    SynthMod free;
+    runFor (free, 0.6);
+    free.noteStarted();
+    REQUIRE (runFor (free, 0.1) > 0.5f); // carries on from 0.7 of the cycle
+}
+
+TEST_CASE ("Synced LFOs restart when the sequencer starts", "[synth][mod]") {
+    auto s = plainSettings();
+    s.osc[0].timbre = 0.5f;
+    s.lfo[0].shape = SynthParams::LfoShape::SawUp;
+    s.lfo[0].division = 8; // 1/4 at 120: 0.5 s
+    s.mod[0] = { 1, targetIndex ("osc1_timbre"), 0.5f };
+    SynthMod mod;
+    SynthSettings out;
+    s.playing = false;
+    for (int i = 0; i < (int) (0.35 * SynthMod::kControlRate); ++i) mod.process (s, out);
+    REQUIRE (out.osc[0].timbre > 0.5f);
+    s.playing = true;
+    for (int i = 0; i < 40; ++i) mod.process (s, out); // 10 ms in
+    REQUIRE (out.osc[0].timbre < 0.5f);
+}
+
+TEST_CASE ("Square and S&H LFOs step without clicks", "[synth][mod]") {
+    auto s = plainSettings();
+    s.osc[0].timbre = 0.5f;
+    s.lfo[0].shape = SynthParams::LfoShape::Square;
+    s.lfo[0].synced = false;
+    s.lfo[0].hz = 4.0f;
+    s.mod[0] = { 1, targetIndex ("osc1_timbre"), 0.5f };
+    for (auto shape : { SynthParams::LfoShape::Square, SynthParams::LfoShape::SampleHold }) {
+        s.lfo[0].shape = shape;
+        SynthMod mod;
+        const auto trace = modTrace (mod, s, "osc1_timbre", 2.0);
+        float biggest = 0.0f;
+        for (size_t i = 1; i < trace.size(); ++i) biggest = std::max (biggest, std::abs (trace[i] - trace[i - 1]));
+        REQUIRE (biggest < 0.15f); // a full 0.5 -> -0.5 jump spread over a couple of ms
+        REQUIRE (*std::max_element (trace.begin(), trace.end()) - *std::min_element (trace.begin(), trace.end()) > 0.3f);
+    }
+}
+
+TEST_CASE ("An LFO on level makes the synth pulse", "[synth][mod]") {
+    SynthEngine engine;
+    engine.prepare (48000.0, 480);
+    auto s = plainSettings();
+    s.osc[0].level = 0.5f;
+    s.lfo[0].shape = SynthParams::LfoShape::Square;
+    s.lfo[0].synced = false;
+    s.lfo[0].hz = 2.0f;
+    s.mod[0] = { 1, targetIndex ("osc1_level"), 0.5f };
+    engine.noteOn (60);
+    juce::AudioBuffer<float> buffer (2, 480);
+    std::vector<float> rms;
+    for (int b = 0; b < 100; ++b) { // 1 s in 10 ms blocks
+        buffer.clear();
+        engine.process (s, buffer, {});
+        rms.push_back (buffer.getRMSLevel (0, 0, 480));
+    }
+    const auto [lo, hi] = std::minmax_element (rms.begin() + 5, rms.end());
+    REQUIRE (*hi > 0.1f);
+    REQUIRE (*lo < 0.1f * *hi); // level swings between 0 and 1
+}
+
+TEST_CASE ("Synth patches keep their mod targets when targets are added", "[synth][mod]") {
+    AsStandalone standalone;
+    PluginProcessor app;
+    auto& apvts = app.getAPVTS();
+    auto* target = dynamic_cast<juce::RangedAudioParameter*> (apvts.getParameter (SynthParams::ID::mod (0, "target")));
+    const int cutoff = targetIndex ("flt_cutoff");
+    target->setValueNotifyingHost (target->convertTo0to1 ((float) cutoff));
+
+    auto patch = app.getSynthPatchXml();
+    auto* saved = patch->getChildByAttribute ("id", SynthParams::ID::mod (0, "target"));
+    REQUIRE (saved->getStringAttribute ("targetId") == "flt_cutoff");
+
+    // as if a later version had put another target in front: the stored position is now wrong
+    saved->setAttribute ("value", cutoff + 3);
+    target->setValueNotifyingHost (0.0f);
+    app.applySynthPatch (*patch);
+    REQUIRE (apvts.getRawParameterValue (SynthParams::ID::mod (0, "target"))->load() == (float) cutoff);
 }

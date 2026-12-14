@@ -490,6 +490,7 @@ legend { padding: 14px 0 6px; font-size: 10px; font-weight: 700; letter-spacing:
    one note colour per card (--c), no gradients or shadows. */
 .synth-panel { display: none; flex: 1; min-width: 0; min-height: 0; flex-direction: column; gap: var(--gap); }
 .view-synth .synth-panel { display: flex; }
+.view-synth .app { grid-template-columns: minmax(0, 1fr); } /* the page's one column never grows to fit the synth's content */
 .view-synth .scale-panel, .view-synth .side, .view-synth .roll-panel { display: none; }
 
 .synth-head { flex: none; display: flex; align-items: center; gap: 10px; min-width: 0; }
@@ -550,6 +551,48 @@ legend { padding: 14px 0 6px; font-size: 10px; font-weight: 700; letter-spacing:
 .env-graph svg { width: 100%; height: 100%; max-height: 80px; border: 1.5px solid var(--line); border-radius: var(--r); }
 .env-line { fill: none; stroke: var(--c, var(--cream)); stroke-width: 2; vector-effect: non-scaling-stroke; }
 .env-fill { fill: var(--c, var(--cream)); opacity: 0.18; }
+/* a knob an LFO moves: a small square in that LFO's colour after its label */
+.ctl.is-mod .ctl-label::after { content: ""; display: inline-block; width: 6px; height: 6px; margin-left: 4px; vertical-align: 1px; background: var(--mc); }
+
+/* Mod tab: LFO cards (shape picture, rate, phase, two switches) and the matrix */
+.lfo-shape { flex: 1.6 1 0; max-width: 170px; }
+.lfo-wave { flex: 1 1 0; min-height: 0; max-height: 72px; width: 100%; padding: 0; border: 1.5px solid var(--line); border-radius: var(--r); background: none; }
+.lfo-wave svg { display: block; width: 100%; height: 100%; }
+.lfo-axis { stroke: var(--line); stroke-width: 1; vector-effect: non-scaling-stroke; }
+.lfo-rate { flex: 1 1 0; min-width: 0; max-width: 110px; display: flex; }
+.lfo-rate > .ctl { max-width: none; }
+.lfo-rate[data-sync="1"] > .knob, .lfo-rate[data-sync="0"] > .stepper { display: none; }
+.ctl-stack { flex: 1 1 0; min-width: 0; max-width: 120px; display: flex; flex-direction: column; justify-content: center; gap: 6px; }
+.ctl-stack > .ctl { flex: none; max-width: none; align-items: stretch; }
+.ctl-stack .ctl-label { text-align: center; }
+.ctl-stack .toggle-box { flex: none; flex-direction: row; gap: 3px; }
+.ctl-stack .chip.small { flex: 1; padding: 0 6px; }
+
+.card-body.mod-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-template-rows: repeat(4, minmax(0, 1fr)); grid-auto-flow: column; column-gap: 18px; row-gap: 4px; }
+.mod-row { min-width: 0; min-height: 0; display: flex; align-items: center; gap: 8px; }
+.mod-num { flex: none; width: 1.2em; font-size: 11px; font-weight: 700; color: var(--mute); text-align: right; }
+.mod-src { flex: none; display: flex; gap: 3px; }
+.mod-src .chip.small { min-width: 30px; height: 26px; padding: 0 6px; }
+.mod-src .chip.is-on { background: var(--c, var(--cream)); border-color: var(--c, var(--cream)); color: var(--on-colour); }
+.mod-src .chip.is-on:first-child { background: var(--raise); border-color: var(--ink); color: var(--ink); }
+.mod-target { flex: 1.2 1 0; min-width: 0; height: 100%; max-height: 32px; }
+.mod-target b { font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mod-amount { flex: 1 1 0; min-width: 60px; height: 100%; max-height: 32px; display: flex; }
+.bar-track { position: relative; flex: 1; border: 1.5px solid var(--line); border-radius: var(--r); background: var(--raise); touch-action: none; cursor: ew-resize; overflow: hidden; }
+.bar-track::before { content: ""; position: absolute; left: 50%; top: 0; bottom: 0; width: 1.5px; background: var(--line); }
+.bar-fill { position: absolute; top: 0; bottom: 0; background: var(--c, var(--cream)); opacity: 0.55; }
+.bar-track .ctl-value { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; max-width: none; color: var(--ink); text-shadow: 0 0 3px #000, 0 0 2px #000; }
+.mod-row.is-idle .mod-target, .mod-row.is-idle .mod-amount { opacity: 0.45; }
+/* narrow (portrait iPad): slimmer rate arrows so three LFO cards fit side by side */
+@media (max-width: 1000px) {
+  .lfo-rate .stepper .icon-btn.small { width: 16px; }
+  .lfo-rate .stepper .ctl-value { min-width: 2.6em; font-size: 12px; }
+  .card-body.mod-grid { column-gap: 12px; }
+  .mod-row { gap: 5px; }
+  .mod-src .chip.small { min-width: 24px; padding: 0 4px; }
+}
+.popover.target-menu { max-width: min(520px, calc(100vw - 32px)); }
+
 .credits details { font-size: 13px; color: var(--mute); padding-bottom: 12px; }
 .credits summary { cursor: pointer; color: var(--ink); padding: 6px 0; }
 .credits p { margin: 8px 0; line-height: 1.45; }

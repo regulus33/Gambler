@@ -21,7 +21,8 @@
 //     canUndo
 //     synth       null where there's no built-in synth (the plugin formats), else
 //                 { on, patch (name of the loaded synth patch, or ''), patches[] names,
-//                   params[] { id, group, label, norm 0..1, def (default norm), value (real units), text, choices[]? } }
+//                   params[] { id, group, label, norm 0..1, def (default norm), value (real units), text, choices[]? },
+//                   modTargets[] { id, label }: what a mod row can move (row target value n = modTargets[n - 1]) }
 //   tick   { step, sub, note }  once per sequencer step (note -1: a rest, or the step's chance said no)
 //   noteOff  the sounding note ended (clears the key highlight)
 //   toast  string

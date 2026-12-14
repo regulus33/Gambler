@@ -311,7 +311,27 @@
       add('Reverb', 'rev_predelay', 'Pre-delay', 'ms', 0, 500, 20);
       add('Reverb', 'rev_lowcut', 'Low cut', 'hz', 20, 1000, 120);
       add('Reverb', 'rev_mix', 'Mix', 'pct', 0, 1, 0.3);
-      return { on: false, params, patch: '', patches: {} }; // patches: name -> { id: value }
+      const shapes = ['Sine', 'Triangle', 'Saw up', 'Saw down', 'Square', 'S&H', 'Random'];
+      const rates = ['1/32', '1/16T', '1/16', '1/16D', '1/8T', '1/8', '1/8D', '1/4T', '1/4', '1/4D', '1/2', '1/2D', '1 bar', '2 bars', '4 bars', '8 bars'];
+      [1, 2, 3].forEach((n) => {
+        const g = 'LFO ' + n;
+        add(g, 'lfo' + n + '_shape', 'Shape', 'choice', 0, shapes.length - 1, 0, shapes);
+        add(g, 'lfo' + n + '_sync', 'Sync', 'choice', 0, 1, 1, ['Hz', 'Sync']);
+        add(g, 'lfo' + n + '_rate', 'Rate', 'choice', 0, rates.length - 1, 12, rates);
+        add(g, 'lfo' + n + '_hz', 'Rate', 'hzlfo', 0.05, 20, 1);
+        add(g, 'lfo' + n + '_retrig', 'Retrigger', 'choice', 0, 1, 0, ['Free', 'Note']);
+        add(g, 'lfo' + n + '_phase', 'Phase', 'deg', 0, 1, 0);
+      });
+      // the engine's modTargets(): every continuous synth knob
+      const modTargets = params.filter((p) => !p.choices && p.unit !== 'int' && !p.id.startsWith('lfo'))
+        .map((p) => ({ id: p.id, label: (p.group.startsWith('Osc') ? 'Osc ' + p.group.slice(-1) + ' ' : '') + p.label }));
+      for (let n = 1; n <= 8; n++) {
+        const g = 'Mod ' + n;
+        add(g, 'mod' + n + '_source', 'Source', 'choice', 0, 3, 0, ['Off', 'LFO 1', 'LFO 2', 'LFO 3']);
+        add(g, 'mod' + n + '_target', 'Target', 'choice', 0, modTargets.length, 0, ['None', ...modTargets.map((t) => t.label)]);
+        add(g, 'mod' + n + '_amount', 'Amount', 'bipolar', -1, 1, 0.5);
+      }
+      return { on: false, params, modTargets, patch: '', patches: {} }; // patches: name -> { id: value }
     })();
 
     function synthSnapshot() {
@@ -319,6 +339,7 @@
         on: synth.on,
         patch: synth.patch,
         patches: Object.keys(synth.patches).sort((a, b) => a.localeCompare(b)),
+        modTargets: synth.modTargets,
         params: synth.params.map((p) => ({
           id: p.id, group: p.group, label: p.label, value: p.value,
           norm: (p.value - p.min) / (p.max - p.min),
@@ -336,6 +357,8 @@
       cents: (v) => (v > 0 ? '+' : '') + Math.round(v) + ' ct',
       hz: (v) => (v >= 1000 ? (v / 1000).toFixed(2) + ' kHz' : Math.round(v) + ' Hz'),
       x: (v) => v.toFixed(1) + 'x',
+      hzlfo: (v) => (v < 1 ? v.toFixed(2) : v.toFixed(1)) + ' Hz',
+      deg: (v) => Math.round(v * 360) + '\u00b0',
       s: (v) => (v < 1 ? Math.round(v * 1000) + ' ms' : v.toFixed(2) + ' s'),
       ms: (v) => Math.round(v) + ' ms',
       side: (v) => (Math.round(Math.abs(v)) === 0 ? 'Off' : (v < 0 ? 'L ' : 'R ') + Math.round(Math.abs(v)) + ' ms'),
