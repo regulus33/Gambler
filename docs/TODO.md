@@ -20,11 +20,14 @@ Working list for the next updates. Talk each item through before building it.
   - **Chunk 1 done (2026-12-12, not yet committed):** engine in `source/synth/`, Plaits in `third_party/mutable` (all 24 models kept, user's call), standalone-only stereo output, synth off by default, iOS background audio on, temporary Synth tab, credits in Settings. Worst case ~4% of one Mac core. User test 2026-12-13: oscillators sound great; envelopes lacked snap (JUCE's ladder glides cutoff over 50 ms; JUCE's ADSR is linear and cut the release dead with sustain 0). Replaced both with our own `AnalogEnvelope` and `LadderFilter`. Occasional crackle reported, possibly the Debug build; recheck with a Release build. CPU recheck pending (machine was busy).
   - **Chunk 1 committed 2026-12-13 (b52d444).** User: "sounds amazing"; the crackle was macOS, not us. Chunk 2 (filter shoot-out) skipped for now: the user likes our ladder.
   - **Chunk 3 done (2026-12-13):** delay (tempo synced, tone, ping-pong), widener and two reverb types in `source/synth/fx/`, in the user's Drambo order (delay -> widener -> reverb), off with the synth. The user kept both reverbs: "Drift" (CloudSeedCore) and "Abyss" (Galactic port), levels matched. A Size crackle the user heard is fixed (lines glide to new lengths; a test guards it).
+  - **Chunk 4 in progress (2026-12-13):** real Synth page in the upper area (decided with the user: upper area with tabs, flat neo-brutalist knobs, no scrolling at any size, grouped cards) and synth patches separate from sequence presets (loading a sequence preset no longer changes the sound). Reviewed on iPad by the user: signed off (2026-12-14).
+  - **When the synth ships:** README ("Gambler makes no sound of its own") and the App Store copy need updating.
   - **Chunks:** (1) engine core with the JUCE ladder as a stand-in, wired to the sequencer, audio out on iOS, rough controls, CPU check (4 voices × 2 oscillators + reverb); (2) filter shoot-out; (3) delay, widener, reverb shoot-out; (4) Synth tab in the web UI, settings saved in presets; (5) macros and LFOs; (6) parameter-lock lane; (7) AUv3 instrument.
 
 ## Stretch goal (no date)
 
 - [ ] **iPhone on the App Store.** Look at it after the built-in synth. One-way door: once it ships on iPhone, later updates can't drop iPhone support, so sign the phone UI off first. Before shipping:
+  - **Its own design project first (decided 2026-12-14):** a phone layout of its own rather than the iPad one squeezed down: a different tab structure that shows fewer things at once. The Synth page is the clearest case; today it only stacks its cards on a phone (`style.css`, "synth on a phone") and has known display issues there.
   - Test the AUv3 in two or three iPhone hosts (AUM, Drambo, Loopy Pro); their plugin windows are small and oddly shaped.
   - Decide on the melody roll full-screen button (it matters most on phones).
   - Fix or accept iPhone SE scrolling (375×667 is ~28px too tall).

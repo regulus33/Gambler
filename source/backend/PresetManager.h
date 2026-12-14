@@ -9,6 +9,7 @@ namespace PresetManagerConstants {
     constexpr int maxPresetNameLength = 100;
     const juce::String presetFileExtension = ".xml";
     const juce::String presetsFolderName = "Presets";
+    const juce::String synthPatchesFolderName = "Synth Patches";
 }
 
 /**
@@ -36,17 +37,23 @@ public:
         }
     };
     
-    PresetManager() {
-        // Initialize presets directory
-        presetsDirectory = getPresetsDirectory();
-        
-        // Create directory if it doesn't exist
+    // The sequence presets by default; the synth's patches use getSynthPatchesDirectory().
+    explicit PresetManager (juce::File directory = getPresetsDirectory()) {
+        setDirectory (std::move (directory));
+    }
+
+    // Points the manager at another folder (creating it) and rescans. Tests use a temporary one.
+    void setDirectory (juce::File directory) {
+        presetsDirectory = std::move (directory);
         if (!presetsDirectory.exists()) {
             presetsDirectory.createDirectory();
         }
-        
-        // Scan for existing presets
         refreshPresetList();
+    }
+
+    // The built-in synth's patches: next to the presets, in "Synth Patches".
+    static juce::File getSynthPatchesDirectory() {
+        return getPresetsDirectory().getSiblingFile (PresetManagerConstants::synthPatchesFolderName);
     }
     
     /**

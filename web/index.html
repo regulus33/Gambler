@@ -43,6 +43,23 @@
       </div>
     </div>
 
+    <!-- Built-in synth (standalone only): takes the upper area in the Synth view. Built from
+         state.synth by app.js (drawSynth). -->
+    <div id="synth" class="synth-panel" aria-label="Synth">
+      <div class="synth-head">
+        <button id="synth-on" class="chip synth-power" aria-pressed="false" aria-label="Synth on or off"><span data-icon="power"></span>Synth</button>
+        <div class="preset synth-patch">
+          <button id="patch-prev" class="icon-btn" data-icon="chevL" aria-label="Previous synth patch"></button>
+          <button id="patch-name" class="preset-name" aria-haspopup="true"><span id="patch-label">Patches</span><span data-icon="chevDown"></span></button>
+          <button id="patch-next" class="icon-btn" data-icon="chevR" aria-label="Next synth patch"></button>
+        </div>
+        <div id="synth-tabs" class="seg synth-tabs" role="tablist" aria-label="Synth page"><button data-t="osc">Osc</button><button data-t="shape">Filter &amp; Amp</button><button data-t="fx">FX</button></div>
+        <div class="bar-spacer"></div>
+        <div id="synth-mode" class="seg" role="group" aria-label="Voice mode"></div>
+      </div>
+      <div id="synth-pages" class="synth-pages"></div>
+    </div>
+
     <div class="side">
     <div class="grid-panel">
       <div id="seq-grid" class="seq-grid" aria-label="Sequence overview. Tap a row to page, drag to set length"><div class="page-frame"></div></div>
@@ -85,14 +102,6 @@
   <section id="pads" class="pads" aria-label="Steps"></section>
   <section id="actions" class="actions" aria-label="Sequence actions"></section>
 
-  <!-- Built-in synth (standalone only). Temporary controls until the real synth page. -->
-  <section id="synth" class="synth-panel" aria-label="Synth">
-    <div class="synth-head">
-      <label class="synth-on"><input id="synth-on" class="switch" type="checkbox"> Synth</label>
-      <span class="synth-note">Plays the sequence. Turn it off to drive other instruments over MIDI only.</span>
-    </div>
-    <div id="synth-groups" class="synth-groups"></div>
-  </section>
 </div>
 
 <div id="learn-banner" class="learn-banner" hidden>

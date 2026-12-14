@@ -31,6 +31,7 @@ PluginProcessor::PluginProcessor()
     if (isStandaloneInstance()) {
         synth = std::make_unique<SynthEngine>();
         synthParams = std::make_unique<SynthParams::Reader> (apvts);
+        synthPatches = std::make_unique<PresetManager> (PresetManager::getSynthPatchesDirectory());
     }
 
     // Initialize APVTS-backed state accessor (with InternalState for non-MIDI-mappable params)
@@ -995,6 +996,30 @@ std::unique_ptr<juce::XmlElement> PluginProcessor::getStateAsXml() {
     return rootXml;
 }
 
+std::unique_ptr<juce::XmlElement> PluginProcessor::getSynthPatchXml() const {
+    auto patch = std::make_unique<juce::XmlElement> ("SynthPatch");
+    patch->setAttribute ("version", 1);
+    for (const auto& entry : SynthParams::uiLayout()) {
+        if (auto* value = apvts.getRawParameterValue (entry.id)) {
+            auto* p = patch->createNewChildElement ("Param");
+            p->setAttribute ("id", entry.id);
+            p->setAttribute ("value", (double) value->load());
+        }
+    }
+    return patch;
+}
+
+void PluginProcessor::applySynthPatch (const juce::XmlElement& patch) {
+    if (!patch.hasTagName ("SynthPatch")) return;
+    // Only known synth parameters (never synth_on); anything the patch lacks stays as it is.
+    for (const auto& entry : SynthParams::uiLayout()) {
+        auto* saved = patch.getChildByAttribute ("id", entry.id);
+        auto* param = dynamic_cast<juce::RangedAudioParameter*> (apvts.getParameter (entry.id));
+        if (saved == nullptr || param == nullptr) continue;
+        param->setValueNotifyingHost (param->convertTo0to1 ((float) saved->getDoubleAttribute ("value")));
+    }
+}
+
 void PluginProcessor::loadStateFromXml (const juce::XmlElement& xml) {
     if (!xml.hasTagName ("GamblerState")) {
         DBG ("PluginProcessor::loadStateFromXml - Invalid XML format (expected GamblerState root)");
@@ -1006,12 +1031,16 @@ void PluginProcessor::loadStateFromXml (const juce::XmlElement& xml) {
     // Load APVTS parameters (MIDI-mappable state)
     if (auto* apvtsXml = xml.getChildByName (apvts.state.getType())) {
         auto tree = apvtsStateFromXml (*apvtsXml);
-        // The synth's on/off switch is a setting of the app, not of the pattern: a preset keeps
-        // whatever it is now.
-        if (auto* on = apvts.getRawParameterValue (SynthParams::ID::ON)) {
-            auto saved = tree.getChildWithProperty ("id", SynthParams::ID::ON);
-            if (saved.isValid()) saved.setProperty ("value", on->load(), nullptr);
-        }
+        // The synth isn't part of a sequence preset: its sound lives in synth patches, and its
+        // on/off switch is a setting of the app. A preset keeps whatever they are now.
+        auto keep = [&] (const juce::String& id) {
+            if (auto* current = apvts.getRawParameterValue (id)) {
+                auto saved = tree.getChildWithProperty ("id", id);
+                if (saved.isValid()) saved.setProperty ("value", current->load(), nullptr);
+            }
+        };
+        keep (SynthParams::ID::ON);
+        for (const auto& entry : SynthParams::uiLayout()) keep (entry.id);
         apvts.replaceState (tree);
         scaleBeforeChordSaved = false; // the loaded scale is the one to keep
         DBG ("  - APVTS loaded");

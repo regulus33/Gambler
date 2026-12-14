@@ -62,6 +62,7 @@ private:
     // actions
     juce::var synthState() const;
     void setSynthParam (const juce::var& payload);
+    void loadSynthPatch (const juce::String& name);
     void setParam (const juce::String& id, const juce::var& value);
     void setFloatParam (const juce::String& paramId, float value);
     void pulseParam (const juce::String& paramId);

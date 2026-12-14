@@ -288,45 +288,256 @@
     if (!$('#sheet').hidden) drawSettings();
   }
 
-  // ================================================================ synth (temporary controls)
-  // One row per parameter, grouped, built from state.synth.params. Sliders work in 0..1 (the
-  // engine owns ranges and skews); the engine also formats the value text.
-  const synthRows = {};
+  // ================================================================ synth
+  // The built-in synth's page (standalone only), in the upper area. A header (power, patches,
+  // tabs, voice mode) over one of three tabs, each two rows of cards. Everything fits without
+  // scrolling. Built once from state.synth.params; renders then only update values.
+  // Cards take a note colour (S.colours index) so the page follows the user's colours.
+  const SYNTH_TABS = {
+    osc: [
+      [{ title: 'Oscillator 1', pc: 0, ids: ['osc1_model', 'osc1_harmonics', 'osc1_timbre', 'osc1_morph', 'osc1_decay', 'osc1_octave', 'osc1_fine', 'osc1_level'] }],
+      [{ title: 'Oscillator 2', pc: 4, ids: ['osc2_model', 'osc2_harmonics', 'osc2_timbre', 'osc2_morph', 'osc2_decay', 'osc2_octave', 'osc2_fine', 'osc2_level'] }],
+    ],
+    shape: [
+      [{ title: 'Filter', pc: 2, ids: ['flt_cutoff', 'flt_res', 'flt_drive', 'flt_env'] },
+       { title: 'Filter envelope', pc: 2, env: 'fenv', ids: ['fenv_a', 'fenv_d', 'fenv_s', 'fenv_r'] }],
+      [{ title: 'Amp', pc: 5, env: 'aenv', ids: ['aenv_a', 'aenv_d', 'aenv_s', 'aenv_r', 'synth_volume'] }],
+    ],
+    fx: [
+      [{ title: 'Delay', pc: 9, ids: ['dly_time', 'dly_style', 'dly_feedback', 'dly_tone', 'dly_mix'] },
+       { title: 'Widener', pc: 11, ids: ['wide_offset', 'wide_mix'] }],
+      [{ title: 'Reverb', pc: 7, ids: ['rev_type', 'rev_size', 'rev_decay', 'rev_tone', 'rev_mod', 'rev_predelay', 'rev_lowcut', 'rev_mix'] }],
+    ],
+  };
+  // Short labels where the engine's would crowd a knob.
+  const SYNTH_LABELS = { flt_res: 'Reso', flt_env: 'Env amt', rev_mod: 'Mod', rev_predelay: 'Pre-delay', synth_volume: 'Volume', dly_time: 'Time' };
+  // Knobs whose zero sits in the middle.
+  const BIPOLAR = new Set(['flt_env', 'osc1_fine', 'osc2_fine', 'wide_offset']);
+  // The oscillator models, grouped for the picker (indices into the engine's model list).
+  const MODEL_GROUPS = [
+    ['Analog', [8, 9, 0, 1]],
+    ['FM', [10, 2, 3, 4]],
+    ['Spectral', [13, 5, 12, 11, 6, 7]],
+    ['Chords & voice', [14, 15]],
+    ['Noise', [16, 17, 18]],
+    ['Physical', [19, 20]],
+    ['Drums', [21, 22, 23]],
+  ];
+  ui.synthTab = 'osc';
+  try { if (SYNTH_TABS[localStorage.getItem('gambler.synthTab')]) ui.synthTab = localStorage.getItem('gambler.synthTab'); } catch (e) { /* storage unavailable */ }
+
+  const synthCtl = {};   // id -> { update(param) }
+  let synthBuilt = false;
+
+  // Knob geometry: a 270-degree sweep from bottom left to bottom right.
+  const KNOB_A0 = -135, KNOB_A1 = 135;
+  const polar = (r, deg) => {
+    const a = (deg - 90) * Math.PI / 180;
+    return [50 + r * Math.cos(a), 50 + r * Math.sin(a)];
+  };
+  const arcPath = (r, d0, d1) => {
+    if (Math.abs(d1 - d0) < 0.01) return '';
+    const [x0, y0] = polar(r, Math.min(d0, d1));
+    const [x1, y1] = polar(r, Math.max(d0, d1));
+    return 'M' + x0.toFixed(2) + ' ' + y0.toFixed(2) + 'A' + r + ' ' + r + ' 0 ' + (Math.abs(d1 - d0) > 180 ? 1 : 0) + ' 1 ' + x1.toFixed(2) + ' ' + y1.toFixed(2);
+  };
+
+  function makeKnob(p, parent) {
+    const root = parent.appendChild(el('div', 'ctl knob'));
+    root.innerHTML = '<span class="ctl-label"></span>' +
+      '<svg viewBox="0 0 100 100" role="slider" tabindex="0">' +
+      '<path class="knob-track" d="' + arcPath(42, KNOB_A0, KNOB_A1) + '"/>' +
+      '<path class="knob-value"/>' +
+      '<circle class="knob-cap" cx="50" cy="50" r="29"/>' +
+      '<line class="knob-tick" x1="50" y1="50" x2="50" y2="25"/></svg>' +
+      '<b class="ctl-value"></b>';
+    $('.ctl-label', root).textContent = SYNTH_LABELS[p.id] || p.label;
+    const svg = $('svg', root), valueArc = $('.knob-value', root), tick = $('.knob-tick', root), text = $('.ctl-value', root);
+    svg.setAttribute('aria-label', p.group + ' ' + (SYNTH_LABELS[p.id] || p.label));
+    const bipolar = BIPOLAR.has(p.id);
+    let local = null; // value shown while dragging, ahead of the engine's echo
+    let last = p;
+    const show = (norm, label) => {
+      const deg = KNOB_A0 + norm * (KNOB_A1 - KNOB_A0);
+      valueArc.setAttribute('d', arcPath(42, bipolar ? 0 : KNOB_A0, deg));
+      const [x, y] = polar(25, deg);
+      tick.setAttribute('x2', x.toFixed(2));
+      tick.setAttribute('y2', y.toFixed(2));
+      text.textContent = label;
+      svg.setAttribute('aria-valuetext', label);
+    };
+    const set = (norm) => {
+      local = clamp(norm, 0, 1);
+      show(local, last.text);
+      send('setSynthParam', { id: p.id, norm: local });
+    };
+    let drag = null, lastTap = 0;
+    svg.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      const now = Date.now();
+      if (now - lastTap < 300 && last.def != null) { lastTap = 0; set(last.def); local = null; return; } // double tap: default
+      lastTap = now;
+      svg.setPointerCapture(e.pointerId);
+      drag = { y: e.clientY, x: e.clientX, norm: last.norm };
+      root.classList.add('is-active');
+    });
+    svg.addEventListener('pointermove', (e) => {
+      if (!drag) return;
+      // up or right turns it up; 200 px is the full sweep (Shift or Alt: five times finer)
+      const px = (drag.y - e.clientY) + (e.clientX - drag.x) * 0.5;
+      set(drag.norm + px / ((e.shiftKey || e.altKey) ? 1000 : 200));
+    });
+    const end = () => { drag = null; local = null; root.classList.remove('is-active'); };
+    svg.addEventListener('pointerup', end);
+    svg.addEventListener('pointercancel', end);
+    svg.addEventListener('keydown', (e) => {
+      const step = { ArrowUp: 0.01, ArrowRight: 0.01, ArrowDown: -0.01, ArrowLeft: -0.01 }[e.key];
+      if (step) { e.preventDefault(); set(last.norm + step * (e.shiftKey ? 0.1 : 1)); local = null; }
+    });
+    return { update: (q) => { last = q; if (local == null) show(q.norm, q.text); else text.textContent = q.text; } };
+  }
+
+  // Choices: a stepper (several values in order), or a stack of buttons (two or three).
+  function makeStepper(p, parent) {
+    const root = parent.appendChild(el('div', 'ctl stepper'));
+    root.innerHTML = '<span class="ctl-label"></span><div class="stepper-box"><button class="icon-btn small" data-d="-1">' + icons.chevL +
+      '</button><b class="ctl-value"></b><button class="icon-btn small" data-d="1">' + icons.chevR + '</button></div>';
+    $('.ctl-label', root).textContent = SYNTH_LABELS[p.id] || p.label;
+    let last = p;
+    $$('button', root).forEach((b) => b.setAttribute('aria-label', (b.dataset.d < 0 ? 'Lower ' : 'Raise ') + p.group + ' ' + p.label));
+    root.addEventListener('click', (e) => {
+      const b = e.target.closest('button');
+      if (!b) return;
+      const count = last.choices ? last.choices.length : null;
+      const value = count ? clamp(last.value + +b.dataset.d, 0, count - 1) : last.value + +b.dataset.d;
+      send('setSynthParam', { id: p.id, value });
+    });
+    return { update: (q) => { last = q; $('.ctl-value', root).textContent = q.text; } };
+  }
+
+  function makeToggle(p, parent) {
+    const root = parent.appendChild(el('div', 'ctl toggle'));
+    root.innerHTML = '<span class="ctl-label"></span><div class="toggle-box"></div>';
+    $('.ctl-label', root).textContent = SYNTH_LABELS[p.id] || p.label;
+    const buttons = p.choices.map((c, i) => {
+      const b = $('.toggle-box', root).appendChild(el('button', 'chip small'));
+      b.textContent = c;
+      b.addEventListener('click', () => send('setSynthParam', { id: p.id, value: i }));
+      return b;
+    });
+    return { update: (q) => buttons.forEach((b, i) => b.classList.toggle('is-on', i === q.value)) };
+  }
+
+  function makeModel(p, parent) {
+    const root = parent.appendChild(el('div', 'ctl model'));
+    root.innerHTML = '<span class="ctl-label">Model</span><button class="model-btn" aria-haspopup="true"><b></b>' + icons.chevDown + '</button>';
+    const btn = $('button', root);
+    let last = p;
+    btn.addEventListener('click', () => openPopover(btn, (menu) => {
+      menu.classList.add('model-menu');
+      MODEL_GROUPS.forEach(([group, models]) => {
+        menu.appendChild(el('span', 'label')).textContent = group;
+        const row = menu.appendChild(el('div', 'model-row'));
+        models.forEach((m) => {
+          const b = row.appendChild(el('button', 'chip small' + (m === last.value ? ' is-on' : '')));
+          b.textContent = last.choices[m];
+          b.addEventListener('click', () => { closePopover(); send('setSynthParam', { id: p.id, value: m }); });
+        });
+      });
+    }));
+    return { update: (q) => { last = q; $('b', btn).textContent = q.text; btn.setAttribute('aria-label', q.group + ' model: ' + q.text); } };
+  }
+
+  // An envelope's shape from its four times/levels: segments on a square-root time scale, so
+  // 1 ms and 10 s both stay visible, with the engine's analogue curves.
+  function makeEnvGraph(prefix, parent) {
+    const root = parent.appendChild(el('div', 'env-graph'));
+    root.innerHTML = '<svg viewBox="0 0 100 50" preserveAspectRatio="none"><path class="env-fill"/><path class="env-line"/></svg>';
+    const fill = $('.env-fill', root), line = $('.env-line', root);
+    return {
+      update: (byId) => {
+        const v = (k) => byId[prefix + '_' + k].value;
+        const w = (t) => Math.sqrt(t);
+        const a = w(v('a')), d = w(v('d')), r = w(v('r')), hold = 0.9;
+        const scale = 96 / (a + d + hold + r);
+        const top = 4, bottom = 48, s = bottom - v('s') * (bottom - top);
+        const pts = [];
+        const seg = (x0, x1, f) => { for (let i = 0; i <= 12; i++) { const t = i / 12; pts.push([x0 + (x1 - x0) * t, f(t)]); } };
+        let x = 2;
+        seg(x, x += a * scale, (t) => bottom - (bottom - top) * (1 - Math.exp(-3 * t)) / (1 - Math.exp(-3)));
+        seg(x, x += d * scale, (t) => s + (top - s) * Math.exp(-4.6 * t));
+        seg(x, x += hold * scale, () => s);
+        seg(x, x += r * scale, (t) => bottom + (s - bottom) * Math.exp(-4.6 * t));
+        const dPath = 'M' + pts.map((q) => q[0].toFixed(1) + ' ' + q[1].toFixed(1)).join('L');
+        line.setAttribute('d', dPath);
+        fill.setAttribute('d', dPath + 'L' + pts[pts.length - 1][0].toFixed(1) + ' ' + bottom + 'L2 ' + bottom + 'Z');
+      },
+    };
+  }
+
+  const envGraphs = [];
+  function buildSynth(byId) {
+    const pagesEl = $('#synth-pages');
+    Object.entries(SYNTH_TABS).forEach(([tab, rows]) => {
+      const page = pagesEl.appendChild(el('div', 'synth-page'));
+      page.dataset.tab = tab;
+      rows.forEach((cards) => {
+        const row = page.appendChild(el('div', 'synth-row'));
+        cards.forEach((card) => {
+          const c = row.appendChild(el('div', 'synth-card'));
+          c.dataset.pc = card.pc;
+          c.appendChild(el('span', 'label card-title')).textContent = card.title;
+          const body = c.appendChild(el('div', 'card-body'));
+          if (card.env) envGraphs.push(makeEnvGraph(card.env, body));
+          card.ids.forEach((id) => {
+            const p = byId[id];
+            if (!p) return;
+            if (id.endsWith('_model')) synthCtl[id] = makeModel(p, body);
+            else if (p.choices && p.choices.length <= 3) synthCtl[id] = makeToggle(p, body);
+            else if (p.choices || id.endsWith('_octave')) synthCtl[id] = makeStepper(p, body);
+            else synthCtl[id] = makeKnob(p, body);
+          });
+        });
+      });
+    });
+    const mode = byId.synth_mode;
+    if (mode) {
+      mode.choices.forEach((c, i) => {
+        const b = $('#synth-mode').appendChild(el('button'));
+        b.textContent = c;
+        b.addEventListener('click', () => send('setSynthParam', { id: 'synth_mode', value: i }));
+      });
+    }
+    synthBuilt = true;
+  }
+
   function drawSynth() {
     const synth = S.synth;
-    $('#synth-on').checked = synth.on;
+    const byId = {};
+    synth.params.forEach((p) => { byId[p.id] = p; });
+    if (!synthBuilt) buildSynth(byId);
+    $('#synth-on').classList.toggle('is-on', synth.on);
+    $('#synth-on').setAttribute('aria-pressed', synth.on ? 'true' : 'false');
     $('#synth').classList.toggle('is-off', !synth.on);
-    const groupsEl = $('#synth-groups');
-    synth.params.forEach((p) => {
-      let row = synthRows[p.id];
-      if (!row) {
-        let group = groupsEl.querySelector('[data-group="' + p.group + '"]');
-        if (!group) {
-          group = el('div', 'synth-group');
-          group.dataset.group = p.group;
-          group.appendChild(el('span', 'label')).textContent = p.group;
-          groupsEl.appendChild(group);
-        }
-        row = { el: group.appendChild(el('div', 'synth-row')) };
-        row.el.appendChild(el('span')).textContent = p.label;
-        if (p.choices) {
-          row.input = row.el.appendChild(el('select'));
-          p.choices.forEach((c, i) => { const o = row.input.appendChild(el('option')); o.value = i; o.textContent = c; });
-          row.input.addEventListener('change', () => send('setSynthParam', { id: p.id, value: +row.input.value }));
-        } else {
-          row.input = row.el.appendChild(el('input', 'slider'));
-          Object.assign(row.input, { type: 'range', min: 0, max: 1, step: 0.001 });
-          row.input.setAttribute('aria-label', p.group + ' ' + p.label);
-          row.input.addEventListener('input', () => send('setSynthParam', { id: p.id, norm: +row.input.value }));
-          row.text = row.el.appendChild(el('b'));
-        }
-        synthRows[p.id] = row;
-      }
-      if (document.activeElement !== row.input) row.input.value = p.choices ? p.value : p.norm;
-      if (row.text) row.text.textContent = p.text;
-    });
+    $('#patch-label').textContent = synth.patch || 'Patches';
+    $$('#synth-tabs button').forEach((b) => b.classList.toggle('is-on', b.dataset.t === ui.synthTab));
+    $$('.synth-page').forEach((pg) => { pg.hidden = pg.dataset.tab !== ui.synthTab; });
+    $$('.synth-card').forEach((c) => c.style.setProperty('--c', S.colours[+c.dataset.pc]));
+    if (byId.synth_mode) $$('#synth-mode button').forEach((b, i) => b.classList.toggle('is-on', i === byId.synth_mode.value));
+    Object.entries(synthCtl).forEach(([id, ctl]) => { if (byId[id]) ctl.update(byId[id]); });
+    envGraphs.forEach((g) => g.update(byId));
   }
-  $('#synth-on').addEventListener('change', (e) => send('setSynthParam', { id: 'synth_on', value: e.target.checked ? 1 : 0 }));
+
+  $('#synth-on').addEventListener('click', () => send('setSynthParam', { id: 'synth_on', value: S.synth.on ? 0 : 1 }));
+  $('#synth-tabs').addEventListener('click', (e) => {
+    const b = e.target.closest('button');
+    if (!b) return;
+    ui.synthTab = b.dataset.t;
+    remember('gambler.synthTab', ui.synthTab);
+    render();
+  });
+  $('#patch-prev').addEventListener('click', () => send('cycleSynthPatch', { dir: -1 }));
+  $('#patch-next').addEventListener('click', () => send('cycleSynthPatch', { dir: 1 }));
 
   // The range strip shows all 128 MIDI notes as keys; note n fills [n/128, (n+1)/128) of the width.
   const notePct = (n) => (n / 128) * 100 + '%';
@@ -1167,6 +1378,33 @@
     item.addEventListener('click', onClick);
     return item;
   };
+
+  // Synth patches: the synth's sound on its own, separate from the sequence presets.
+  $('#patch-name').addEventListener('click', (e) => {
+    openPopover(e.currentTarget, (root) => {
+      const synth = S.synth;
+      if (!synth.patches.length) root.appendChild(el('div', 'menu-empty', 'No saved patches yet.'));
+      synth.patches.forEach((name) => {
+        const item = menuItem(null, name, () => { closePopover(); send('loadSynthPatch', { name }); });
+        item.classList.toggle('is-on', name === synth.patch);
+        const del = el('span', 'menu-del', icons.close);
+        del.setAttribute('role', 'button');
+        del.setAttribute('aria-label', 'Delete patch ' + name);
+        del.addEventListener('click', (ev) => { ev.stopPropagation(); closePopover(); send('deleteSynthPatch', { name }); });
+        item.appendChild(del);
+        root.appendChild(item);
+      });
+      root.appendChild(el('div', 'menu-sep'));
+      const row = el('form', 'menu-row', '<input type="text" maxlength="40" placeholder="Patch name" aria-label="Patch name" autocomplete="off"><button class="chip solid" type="submit">Save</button>');
+      $('input', row).value = synth.patch;
+      row.addEventListener('submit', (ev) => {
+        ev.preventDefault();
+        const name = $('input', row).value.trim();
+        if (name) { closePopover(); send('saveSynthPatch', { name }); }
+      });
+      root.appendChild(row);
+    });
+  });
 
   $('#menu-btn').addEventListener('click', (e) => {
     openPopover(e.currentTarget, (root) => {

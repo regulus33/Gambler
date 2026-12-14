@@ -312,6 +312,7 @@ juce::var UiBridge::synthState() const {
         p->setProperty ("group", entry.group);
         p->setProperty ("label", entry.label);
         p->setProperty ("norm", param->getValue());
+        p->setProperty ("def", param->getDefaultValue());
         p->setProperty ("value", value);
         if (auto* choice = dynamic_cast<juce::AudioParameterChoice*> (param)) {
             juce::Array<juce::var> choices;
@@ -324,7 +325,26 @@ juce::var UiBridge::synthState() const {
         params.add (juce::var (p));
     }
     synth->setProperty ("params", params);
+
+    juce::Array<juce::var> patches;
+    juce::String patch;
+    if (const auto* manager = processor.getSynthPatches()) {
+        for (const auto& name : manager->getPresetNames()) patches.add (name);
+        patch = manager->getCurrentPresetName();
+    }
+    synth->setProperty ("patches", patches);
+    synth->setProperty ("patch", patch);
     return juce::var (synth);
+}
+
+void UiBridge::loadSynthPatch (const juce::String& name) {
+    auto* patches = processor.getSynthPatches();
+    if (patches == nullptr) return;
+    if (auto xml = patches->loadPreset (name)) {
+        processor.applySynthPatch (*xml);
+        patches->setCurrentPresetName (name);
+        dirty = true;
+    }
 }
 
 void UiBridge::setSynthParam (const juce::var& payload) {
@@ -454,6 +474,38 @@ void UiBridge::handleAction (const juce::String& action, const juce::var& payloa
     }
     else if (action == "setSynthParam") {
         setSynthParam (payload);
+    }
+    else if (action == "saveSynthPatch") {
+        const auto name = payload["name"].toString().trim();
+        auto* patches = processor.getSynthPatches();
+        if (patches != nullptr && name.isNotEmpty() && patches->savePreset (name, *processor.getSynthPatchXml())) {
+            patches->setCurrentPresetName (name);
+            toast ("Saved patch \"" + name + "\"");
+            dirty = true;
+        } else if (patches != nullptr) {
+            toast ("Could not save that patch");
+        }
+    }
+    else if (action == "loadSynthPatch") {
+        loadSynthPatch (payload["name"].toString());
+    }
+    else if (action == "deleteSynthPatch") {
+        const auto name = payload["name"].toString();
+        if (auto* patches = processor.getSynthPatches(); patches != nullptr && patches->deletePreset (name)) {
+            if (patches->getCurrentPresetName() == name) patches->setCurrentPresetName ({});
+            dirty = true;
+        }
+    }
+    else if (action == "cycleSynthPatch") {
+        if (auto* patches = processor.getSynthPatches()) {
+            const auto names = patches->getPresetNames();
+            if (! names.isEmpty()) {
+                const int current = patches->getPresetIndex (patches->getCurrentPresetName());
+                const int dir = intOf (payload, "dir", 1) < 0 ? -1 : 1;
+                const int next = current < 0 ? (dir > 0 ? 0 : names.size() - 1) : (current + dir + names.size()) % names.size();
+                loadSynthPatch (names[next]);
+            }
+        }
     }
     else if (action == "setColour") {
         const auto hex = payload["colour"].toString().trimCharactersAtStart ("#");

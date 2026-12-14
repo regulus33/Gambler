@@ -316,17 +316,81 @@ TEST_CASE ("The standalone's synth plays the sequence once it's switched on", "[
     REQUIRE (loudness (1.0) > 0.001);
 }
 
-TEST_CASE ("Loading a preset leaves the synth switched on or off", "[synth]") {
+TEST_CASE ("Loading a sequence preset leaves the synth alone", "[synth]") {
+    // The synth's sound lives in synth patches, and on/off is an app setting: neither changes
+    // when a sequence preset loads.
     AsStandalone standalone;
     PluginProcessor app;
-    auto* on = app.getAPVTS().getParameter (SynthParams::ID::ON);
+    auto& apvts = app.getAPVTS();
+    auto set = [&] (const char* id, float value) {
+        auto* p = dynamic_cast<juce::RangedAudioParameter*> (apvts.getParameter (id));
+        p->setValueNotifyingHost (p->convertTo0to1 (value));
+    };
 
-    auto preset = app.getStateAsXml(); // saved with the synth off
-    on->setValueNotifyingHost (1.0f);
+    set ("seq_length", 4.0f);
+    auto preset = app.getStateAsXml(); // synth off, default sound, length 4
+    set (SynthParams::ID::ON.toRawUTF8(), 1.0f);
+    set ("osc1_model", 19.0f);
+    set ("flt_cutoff", 300.0f);
+    set ("rev_type", 1.0f);
+    set ("seq_length", 9.0f);
     app.loadStateFromXml (*preset);
-    REQUIRE (app.getAPVTS().getRawParameterValue (SynthParams::ID::ON)->load() == 1.0f);
+
+    REQUIRE (apvts.getRawParameterValue ("seq_length")->load() == 4.0f); // the sequence did load
+    REQUIRE (apvts.getRawParameterValue (SynthParams::ID::ON)->load() == 1.0f);
+    REQUIRE (apvts.getRawParameterValue ("osc1_model")->load() == 19.0f);
+    REQUIRE (std::abs (apvts.getRawParameterValue ("flt_cutoff")->load() - 300.0f) < 0.5f);
+    REQUIRE (apvts.getRawParameterValue ("rev_type")->load() == 1.0f);
 }
 
+TEST_CASE ("Synth patches save, load, cycle and delete the sound on its own", "[synth][bridge]") {
+    AsStandalone standalone;
+    PluginProcessor app;
+    const juce::TemporaryFile folder;
+    app.getSynthPatches()->setDirectory (folder.getFile());
+    auto& apvts = app.getAPVTS();
+    auto& bridge = app.getUiBridge();
+    auto obj = [] (std::initializer_list<std::pair<const char*, juce::var>> fields) {
+        auto* o = new juce::DynamicObject();
+        for (const auto& [k, v] : fields) o->setProperty (k, v);
+        return juce::var (o);
+    };
+    auto value = [&] (const char* id) { return apvts.getRawParameterValue (id)->load(); };
+    auto setParam = [&] (const char* id, double v) { bridge.handleAction ("setSynthParam", obj ({ { "id", id }, { "value", v } })); };
+
+    setParam ("osc1_model", 10);
+    setParam ("flt_cutoff", 500.0);
+    setParam ("dly_style", 1);
+    bridge.handleAction ("saveSynthPatch", obj ({ { "name", "Butter bass" } }));
+    setParam ("osc1_model", 3);
+    setParam ("flt_cutoff", 8000.0);
+    bridge.handleAction ("saveSynthPatch", obj ({ { "name", "Airy" } }));
+
+    auto synth = bridge.buildSnapshot()["synth"];
+    REQUIRE (synth["patches"].size() == 2);
+    REQUIRE (synth["patch"] == "Airy");
+
+    setParam ("synth_on", 1);
+    bridge.handleAction ("loadSynthPatch", obj ({ { "name", "Butter bass" } }));
+    REQUIRE (value ("osc1_model") == 10.0f);
+    REQUIRE (std::abs (value ("flt_cutoff") - 500.0f) < 0.5f);
+    REQUIRE (value ("dly_style") == 1.0f);
+    REQUIRE (value (SynthParams::ID::ON.toRawUTF8()) == 1.0f); // on/off isn't part of a patch
+    REQUIRE (bridge.buildSnapshot()["synth"]["patch"] == "Butter bass");
+
+    bridge.handleAction ("cycleSynthPatch", obj ({ { "dir", 1 } })); // alphabetical: Airy, Butter bass
+    REQUIRE (bridge.buildSnapshot()["synth"]["patch"] == "Airy");
+    REQUIRE (value ("osc1_model") == 3.0f);
+
+    bridge.handleAction ("deleteSynthPatch", obj ({ { "name", "Airy" } }));
+    synth = bridge.buildSnapshot()["synth"];
+    REQUIRE (synth["patches"].size() == 1);
+    REQUIRE (synth["patch"] == "");
+
+    // every parameter tells the UI its default, for double-tap reset
+    for (const auto& p : *synth["params"].getArray())
+        REQUIRE ((double) p["def"] >= 0.0);
+}
 
 TEST_CASE ("The UI sees and sets the synth only where there is one", "[synth][bridge]") {
     GamblerTestInitialiser juceInit;

@@ -181,6 +181,14 @@ public:
     PresetManager& getPresetManager() noexcept { return presetManager; }
     const PresetManager& getPresetManager() const noexcept { return presetManager; }
 
+    // The built-in synth's patches (its sound on its own, apart from the sequence presets).
+    // Null where there's no synth.
+    PresetManager* getSynthPatches() noexcept { return synthPatches.get(); }
+    const PresetManager* getSynthPatches() const noexcept { return synthPatches.get(); }
+    // Every synth setting except on/off, as a <SynthPatch>; and applying one (message thread).
+    std::unique_ptr<juce::XmlElement> getSynthPatchXml() const;
+    void applySynthPatch (const juce::XmlElement& patch);
+
     // MIDI learn registry
     MidiLearnRegistry& getMidiLearnRegistry() noexcept { return midiLearnRegistry; }
     const MidiLearnRegistry& getMidiLearnRegistry() const noexcept { return midiLearnRegistry; }
@@ -256,6 +264,7 @@ private:
 
     // Preset manager
     PresetManager presetManager;
+    std::unique_ptr<PresetManager> synthPatches; // standalone only, like the synth
 
     // Sequencer playback state
     std::atomic<PlaybackState> sequencerState { PlaybackState::Playing };  // Start playing by default

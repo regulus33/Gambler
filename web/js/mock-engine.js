@@ -276,7 +276,7 @@
         'Chords', 'Speech', 'Swarm', 'Filtered noise', 'Particles', 'String', 'Modal', 'Bass drum', 'Snare drum', 'Hi-hat'];
       const params = [];
       const add = (group, id, label, unit, min, max, value, choices) =>
-        params.push({ id, group, label, unit, min, max, value, choices });
+        params.push({ id, group, label, unit, min, max, value, def: value, choices });
       add('Voice', 'synth_mode', 'Mode', 'choice', 0, 2, 0, ['Mono', 'Legato', 'Overlap']);
       add('Voice', 'synth_volume', 'Volume', 'db', -60, 6, -6);
       [1, 2].forEach((n) => {
@@ -311,15 +311,18 @@
       add('Reverb', 'rev_predelay', 'Pre-delay', 'ms', 0, 500, 20);
       add('Reverb', 'rev_lowcut', 'Low cut', 'hz', 20, 1000, 120);
       add('Reverb', 'rev_mix', 'Mix', 'pct', 0, 1, 0.3);
-      return { on: false, params };
+      return { on: false, params, patch: '', patches: {} }; // patches: name -> { id: value }
     })();
 
     function synthSnapshot() {
       return {
         on: synth.on,
+        patch: synth.patch,
+        patches: Object.keys(synth.patches).sort((a, b) => a.localeCompare(b)),
         params: synth.params.map((p) => ({
           id: p.id, group: p.group, label: p.label, value: p.value,
           norm: (p.value - p.min) / (p.max - p.min),
+          def: (p.def - p.min) / (p.max - p.min),
           text: p.choices ? p.choices[p.value] : synthFormat[p.unit](p.value),
           ...(p.choices ? { choices: p.choices } : {}),
         })),
@@ -622,6 +625,28 @@
         let v = norm !== undefined ? p.min + Math.min(1, Math.max(0, norm)) * (p.max - p.min) : value;
         if (p.choices || p.unit === 'int') v = Math.round(v);
         p.value = Math.min(p.max, Math.max(p.min, v));
+      },
+      saveSynthPatch({ name }) {
+        synth.patches[name] = Object.fromEntries(synth.params.map((p) => [p.id, p.value]));
+        synth.patch = name;
+        emit('toast', 'Saved patch \u201c' + name + '\u201d');
+      },
+      loadSynthPatch({ name }) {
+        const saved = synth.patches[name];
+        if (!saved) return;
+        synth.params.forEach((p) => { if (p.id in saved) p.value = saved[p.id]; });
+        synth.patch = name;
+      },
+      deleteSynthPatch({ name }) {
+        delete synth.patches[name];
+        if (synth.patch === name) synth.patch = '';
+      },
+      cycleSynthPatch({ dir }) {
+        const names = Object.keys(synth.patches).sort((a, b) => a.localeCompare(b));
+        if (!names.length) return;
+        const i = names.indexOf(synth.patch);
+        const next = names[(i < 0 ? (dir > 0 ? 0 : names.length - 1) : (i + dir + names.length) % names.length)];
+        actions.loadSynthPatch({ name: next });
       },
       reportBug() {
         const url = 'https://github.com/regulus33/Gambler/issues/new?template=bug_report.yml&labels=bug&host=Browser%20prototype';

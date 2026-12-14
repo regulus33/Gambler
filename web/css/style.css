@@ -368,6 +368,19 @@ legend { padding: 14px 0 6px; font-size: 10px; font-weight: 700; letter-spacing:
   .view-melody .pads { display: none; }
 }
 
+/* ------------------------------------------------------------ synth view in shorter windows
+   Two rows of knobs need about 250px. Below ~780px (iPad mini landscape) the synth takes the pads' place; below
+   ~520px (and in short, wide windows) it takes everything under the header. */
+@media (max-height: 780px) and (min-aspect-ratio: 1/1) {
+  .view-synth .app { grid-template-rows: var(--bar-h) minmax(0, 1fr) var(--range-h) var(--lane-h) var(--actions-h); }
+  .view-synth .pads { display: none; }
+}
+@media (max-height: 520px) and (min-aspect-ratio: 1/1), (min-aspect-ratio: 26/10) {
+  .view-synth .app { grid-template-rows: var(--bar-h) minmax(0, 1fr); }
+  .view-synth .upper { display: flex; }
+  .view-synth .range-row, .view-synth .lane, .view-synth .pads, .view-synth .actions { display: none; }
+}
+
 /* ------------------------------------------------------------ roomy: full-size iPad and desktop windows */
 @media (min-height: 700px) and (min-width: 1000px) {
   body { font-size: 15px; }
@@ -407,6 +420,7 @@ legend { padding: 14px 0 6px; font-size: 10px; font-weight: 700; letter-spacing:
   .side .seq-grid { width: 100%; height: 100%; }
   .range-row { height: 88px; }
   .upper { container-type: normal; }
+  .view-synth .synth-panel { height: clamp(300px, 30vh, 420px); flex: none; }
   .lane { flex-wrap: wrap; }
   .cycle { flex: 1 0 100%; order: 3; height: 44px; }
   .lane-title { flex-direction: row; align-items: center; width: auto; gap: 8px; }
@@ -470,23 +484,96 @@ legend { padding: 14px 0 6px; font-size: 10px; font-weight: 700; letter-spacing:
   *, *::before, *::after { transition-duration: 0.01s !important; animation: none !important; }
 }
 
-/* ------------------------------------------------------------ synth (temporary controls) */
-.synth-panel { display: none; }
-body.view-synth #app { display: flex; flex-direction: column; height: 100%; min-height: 0; }
-body.view-synth #app > section:not(.synth-panel) { display: none; }
-body.view-synth .synth-panel { display: flex; flex-direction: column; gap: var(--gap); flex: 1 1 0; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch; }
-.synth-head { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
-.synth-on { display: flex; align-items: center; gap: 10px; font-size: 17px; font-weight: 700; }
-.synth-note { color: var(--mute); font-size: 13px; }
-.synth-groups { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: var(--gap); align-content: start; }
-.synth-group { background: var(--panel); border-radius: var(--r); padding: 10px 14px 12px; display: flex; flex-direction: column; gap: 4px; }
-.synth-group .label { margin-bottom: 4px; }
-.synth-row { display: grid; grid-template-columns: 6.5em minmax(0, 1fr) 4.8em; align-items: center; gap: 10px; font-size: 13px; }
-.synth-row .slider { width: 100%; }
-.synth-row b { font-weight: 600; font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
-.synth-row select { grid-column: 2 / 4; background: var(--raise); color: var(--ink); border: 0; border-radius: var(--r); padding: 6px 8px; font: inherit; }
-.synth-panel.is-off .synth-groups { opacity: 0.55; }
+/* ------------------------------------------------------------ synth (standalone only)
+   Takes the upper area in the Synth view: a header, then one tab of two rows of cards. Nothing
+   scrolls: knobs size themselves from the row height. Flat, like the rest: thick outlines,
+   one note colour per card (--c), no gradients or shadows. */
+.synth-panel { display: none; flex: 1; min-width: 0; min-height: 0; flex-direction: column; gap: var(--gap); }
+.view-synth .synth-panel { display: flex; }
+.view-synth .scale-panel, .view-synth .side, .view-synth .roll-panel { display: none; }
+
+.synth-head { flex: none; display: flex; align-items: center; gap: 10px; min-width: 0; }
+.synth-power { display: inline-flex; align-items: center; gap: 6px; color: var(--ink); }
+.synth-power .icon { width: 1.2em; height: 1.2em; }
+.synth-power.is-on { background: var(--go); border-color: var(--go); color: var(--on-colour); }
+.synth-patch .preset-name > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.synth-patch .preset-name { height: 30px; max-width: 18vw; }
+.synth-patch .icon-btn { width: 30px; height: 30px; }
+
+.synth-pages { flex: 1; min-height: 0; display: flex; }
+.synth-page { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: var(--gap); }
+.synth-row { flex: 1 1 0; min-height: 0; display: flex; gap: var(--gap); }
+.synth-card {
+  flex: 1 1 auto; min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 4px;
+  padding: 6px 10px 6px 12px; background: var(--panel); border-radius: var(--r);
+  box-shadow: inset 4px 0 0 var(--c, var(--line));
+}
+.card-title { flex: none; color: var(--c, var(--mute)); }
+.card-body { flex: 1; min-height: 0; display: flex; align-items: stretch; gap: clamp(4px, 1vw, 14px); }
+.synth-panel.is-off .synth-pages { opacity: 0.5; }
+
+/* one control: label, the control, its value */
+.ctl { flex: 1 1 0; min-width: 0; max-width: 92px; min-height: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; }
+.ctl-label { flex: none; font-size: 10px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--mute); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+.ctl-value { flex: none; font-size: 11.5px; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+
+.knob svg { flex: 1 1 0; min-height: 0; width: 100%; max-width: 64px; touch-action: none; cursor: ns-resize; overflow: visible; }
+.knob-track, .knob-value { fill: none; stroke-width: 9; stroke-linecap: butt; }
+.knob-track { stroke: var(--raise); }
+.knob-value { stroke: var(--c, var(--cream)); }
+.knob-cap { fill: var(--raise); stroke: #111; stroke-width: 4; }
+.knob-tick { stroke: var(--ink); stroke-width: 6; stroke-linecap: round; }
+.knob.is-active .ctl-value { color: var(--c, var(--cream)); }
+.knob.is-active .knob-cap { fill: var(--line); }
+
+.stepper .stepper-box { flex: 1 1 0; min-height: 0; display: flex; align-items: center; gap: 0; }
+.stepper .ctl-value { min-width: 3.2em; text-align: center; font-size: 13px; }
+.stepper .icon-btn.small { width: 24px; }
+.stepper { max-width: 120px; }
+
+.toggle .toggle-box { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; justify-content: center; gap: 4px; }
+.toggle .chip.is-on { background: var(--c, var(--cream)); border-color: var(--c, var(--cream)); }
+.toggle { max-width: 100px; }
+
+.model { flex: 1.6 1 0; max-width: 170px; }
+.model-btn {
+  flex: 1 1 0; min-height: 0; max-height: 64px; width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 6px;
+  padding: 0 8px 0 10px; border: 1.5px solid var(--line); border-radius: var(--r); background: var(--raise); text-align: left;
+}
+.model-btn b { font-size: 13px; font-weight: 700; line-height: 1.15; }
+.model-btn .icon { width: 1em; height: 1em; color: var(--mute); flex: none; }
+.popover.model-menu { max-width: min(420px, calc(100vw - 32px)); display: flex; flex-direction: column; gap: 4px; padding: 10px; }
+.model-menu .label { margin-top: 4px; }
+.model-row { display: flex; flex-wrap: wrap; gap: 4px; }
+
+.env-graph { flex: 1.6 1 0; min-width: 60px; max-width: 200px; min-height: 0; display: flex; align-items: center; }
+.env-graph svg { width: 100%; height: 100%; max-height: 80px; border: 1.5px solid var(--line); border-radius: var(--r); }
+.env-line { fill: none; stroke: var(--c, var(--cream)); stroke-width: 2; vector-effect: non-scaling-stroke; }
+.env-fill { fill: var(--c, var(--cream)); opacity: 0.18; }
 .credits details { font-size: 13px; color: var(--mute); padding-bottom: 12px; }
 .credits summary { cursor: pointer; color: var(--ink); padding: 6px 0; }
 .credits p { margin: 8px 0; line-height: 1.45; }
 .credits .licence { font-size: 11px; }
+
+/* ------------------------------------------------------------ synth on a phone (portrait)
+   After the synth rules so it overrides them. */
+@media (max-aspect-ratio: 1/1) and (max-width: 560px) {
+  /* header wraps, cards stack, knobs wrap four to a row (the full phone layout comes with
+     the iPhone work, see docs/TODO.md) */
+  .synth-head { flex-wrap: wrap; row-gap: 6px; }
+  .synth-head .bar-spacer { display: none; }
+  .synth-patch { flex: 1 1 0; }
+  .synth-patch .preset-name { flex: 1; max-width: none; justify-content: space-between; }
+  .synth-tabs, #synth-mode { flex: 1 1 100%; }
+  .synth-tabs button, #synth-mode button { flex: 1; }
+  .view-synth .synth-panel { height: auto; }
+  .view-synth .pads { display: none; }
+  .synth-pages { display: block; }
+  .synth-page, .synth-row, .synth-card { flex: none; width: 100%; }
+  .synth-row { flex-direction: column; }
+  .synth-row + .synth-row { margin-top: var(--gap); }
+  .view-synth .app { grid-template-columns: minmax(0, 1fr); }
+  .card-body { flex: none; flex-wrap: wrap; row-gap: 6px; }
+  .card-body > .ctl { flex: 0 0 calc(25% - 8px); max-width: none; height: 86px; }
+  .card-body > .model, .card-body > .env-graph { flex: 0 0 calc(50% - 8px); max-width: none; height: 64px; }
+}

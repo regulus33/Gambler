@@ -27,6 +27,7 @@
     chevL: svg('<path d="M15 5l-7 7 7 7"/>'),
     chevR: svg('<path d="M9 5l7 7-7 7"/>'),
     chevDown: svg('<path d="M5 9l7 7 7-7"/>'),
+    power: svg('<path d="M12 3v8M7.4 6.2a8 8 0 1 0 9.2 0"/>'),
     download: svg('<path d="M12 3v12M7 10l5 5 5-5M4 20h16"/>'),
     bug: svg('<rect x="8" y="7" width="8" height="13" rx="4"/><path d="M9.5 7.5 8 4.5M14.5 7.5 16 4.5M8 11H4M8 16H4.5M16 11h4M16 16h3.5M12 11v9"/>'),
     // The app icon's mark: a die outline holding four chance bars. Fixed brand colours, not currentColor.
