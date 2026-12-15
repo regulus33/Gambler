@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../backend/InternalState.h"
+#include "../backend/Step/Step.h"
 #include "../backend/MidiMapping/MidiControlId.h"
 #include "../data/Params.h"
 #include <juce_audio_processors/juce_audio_processors.h>
@@ -71,15 +72,10 @@ private:
     void loadPreset (const juce::String& name);
     void cyclePreset (int direction);
 
-    // undo: step notes, chance + sequence length, captured before each destructive edit
-    struct StepData {
-        std::array<int, ParamConstants::MAX_SUBSTEPS> notes {};
-        int count = 1;
-        int chance = 100;
-    };
+    // undo: step notes, chance (both scenes) + sequence length, captured before each destructive edit
     struct UndoEntry {
         int length = 0;
-        std::array<StepData, ParamConstants::MAX_STEPS> steps {};
+        std::array<Step::Data, ParamConstants::MAX_STEPS> steps {};
     };
     void pushUndo();
     void undo();

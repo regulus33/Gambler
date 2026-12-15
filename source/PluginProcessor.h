@@ -191,9 +191,9 @@ public:
     void applySynthPatch (const juce::XmlElement& patch);
     // Scene B of the synth's A/B scene slider (null where there's no synth).
     SynthScene* getSynthScene() noexcept { return synthScene.get(); }
-    // Which scene the synth page's knobs show and change: the UI picks it, apart from the slider.
-    bool isEditingSceneB() const noexcept { return editingSceneB.load(); }
-    void setEditingSceneB (bool b) noexcept { editingSceneB.store (b); }
+    // Capturing scene B: edits (synth knobs, notes, chance, Roll odds) go to B. Apart from the slider.
+    bool isEditingSceneB() const { return sequenceState->isEditingSceneB(); }
+    void setEditingSceneB (bool b) { sequenceState->setEditingSceneB (b); }
 
     // MIDI learn registry
     MidiLearnRegistry& getMidiLearnRegistry() noexcept { return midiLearnRegistry; }
@@ -258,7 +258,6 @@ private:
     std::unique_ptr<SynthParams::Reader> synthParams;
     SynthParams::SynthSettings synthSettings, synthSettingsB; // scene A and scene B, read each block
     std::unique_ptr<SynthScene> synthScene;                    // scene B's differences (standalone only)
-    std::atomic<bool> editingSceneB { false };
 
     // APVTS-backed state accessor (thread-safe)
     std::unique_ptr<SequenceState> sequenceState;

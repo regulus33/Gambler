@@ -170,6 +170,9 @@ namespace Params
             inline const String PLAY_PAUSE = "play_pause";
             inline const String STOP = "stop";
 
+            // The A/B scene slider (0 = A, 1 = B): the sequence's and the built-in synth's scenes
+            inline const String SCENE_POS = "scene_pos";
+
             // ========================================
             // NOTE COLOURS (12 customizable note colors)
             // ========================================
@@ -404,6 +407,10 @@ namespace Params
         // Transport controls (MIDI-mappable)
         params.push_back(createBoolParam(Keys::ID::PLAY_PAUSE, Keys::LABEL::PLAY_PAUSE, false));
         params.push_back(createBoolParam(Keys::ID::STOP, Keys::LABEL::STOP, false));
+
+        // Added after 1.0: version 2, so AU hosts see a new parameter
+        params.push_back(make_unique<AudioParameterFloat>(ParameterID{Keys::ID::SCENE_POS, 2}, "Scene",
+            NormalisableRange<float>(0.0f, 1.0f), 0.0f));
 
         return { params.begin(), params.end() };
     }

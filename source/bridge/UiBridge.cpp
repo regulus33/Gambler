@@ -36,6 +36,8 @@ namespace {
                 { "probability", MidiControlId::PROBABILITY_SLIDER },
                 { "preset-prev", MidiControlId::PRESET_CYCLE_DOWN },
                 { "preset-next", MidiControlId::PRESET_CYCLE_UP },
+                { "scene", MidiControlId::SCENE_SLIDER },
+                { "scene-b", MidiControlId::SCENE_CAPTURE },
             };
             return t;
         }();
@@ -208,21 +210,38 @@ juce::var UiBridge::buildSnapshot() const {
         case PluginProcessor::PlaybackState::Stopped: root->setProperty ("transport", "stopped"); break;
     }
 
+    // Notes as they're edited: scene B's while capturing it, else as heard (B's where the slider
+    // is at B and B has them). nb marks the notes B changes. Chance is A's, plus B's where it differs.
     juce::Array<juce::var> steps;
     for (int i = 0; i < ParamConstants::MAX_STEPS; ++i) {
-        const Step s = state.step (i);
+        const Step s = state.editStep (i);
         auto* step = new juce::DynamicObject();
         step->setProperty ("count", s.substepCount());
         step->setProperty ("cur", s.currentSubstep());
         step->setProperty ("sel", juce::jlimit (0, s.substepCount() - 1, s.selectedSubstep()));
-        step->setProperty ("chance", s.chance());
-        juce::Array<juce::var> notes;
-        for (int n = 0; n < ParamConstants::MAX_SUBSTEPS; ++n)
+        step->setProperty ("chance", state.getStepChance (i));
+        if (s.chanceInB()) step->setProperty ("chanceB", state.sceneStep (i, Step::View::B).chance());
+        juce::Array<juce::var> notes, inB;
+        bool anyB = false;
+        for (int n = 0; n < ParamConstants::MAX_SUBSTEPS; ++n) {
             notes.add (filter.quantize (s.note (n)));
+            const bool b = n < s.substepCount() && s.noteInB (n);
+            inB.add (b);
+            anyB = anyB || b;
+        }
         step->setProperty ("notes", notes);
+        if (anyB) step->setProperty ("nb", inB);
         steps.add (juce::var (step));
     }
     root->setProperty ("steps", steps);
+
+    auto* scene = new juce::DynamicObject();
+    const int synthChanges = processor.getSynthScene() != nullptr ? processor.getSynthScene()->changes() : 0;
+    scene->setProperty ("pos", state.getScenePos());
+    scene->setProperty ("editing", state.isEditingSceneB() ? "B" : "A");
+    scene->setProperty ("changes", state.sceneBChanges() + synthChanges);
+    scene->setProperty ("synthChanges", synthChanges);
+    root->setProperty ("scene", juce::var (scene));
 
     juce::Array<juce::var> scale;
     for (int pc = 0; pc < 12; ++pc) scale.add (state.getGlobalScaleNote (pc));
@@ -253,6 +272,7 @@ juce::var UiBridge::buildSnapshot() const {
     root->setProperty ("allowed", allowed);
 
     root->setProperty ("probPercent", state.getRollPercent());
+    if (state.hasRollPercentB()) root->setProperty ("probPercentB", state.getRollPercentB());
 
     juce::Array<juce::var> colours;
     for (int pc = 0; pc < 12; ++pc)
@@ -305,7 +325,6 @@ juce::var UiBridge::synthState() const {
     // The knobs show the scene being edited (picked with the A/B buttons, apart from the slider). A
     // setting B changes also carries both scenes' positions (a, b) for the UI's marks.
     const auto* scene = processor.getSynthScene();
-    const float scenePos = apvts.getRawParameterValue (SynthParams::ID::SCENE)->load();
     const bool editingB = scene != nullptr && processor.isEditingSceneB();
 
     juce::Array<juce::var> params;
@@ -346,11 +365,6 @@ juce::var UiBridge::synthState() const {
     }
     synth->setProperty ("params", params);
 
-    auto* sceneState = new juce::DynamicObject();
-    sceneState->setProperty ("pos", scenePos);
-    sceneState->setProperty ("editing", editingB ? "B" : "A");
-    sceneState->setProperty ("changes", scene != nullptr ? scene->changes() : 0);
-    synth->setProperty ("scene", juce::var (sceneState));
 
     juce::Array<juce::var> patches;
     juce::String patch;
@@ -387,7 +401,7 @@ void UiBridge::setSynthParam (const juce::var& payload) {
     if (!processor.hasSynth()) return;
     const auto id = payload["id"].toString();
     const int layoutIndex = SynthScene::indexOf (id);
-    const bool known = id == SynthParams::ID::ON || id == SynthParams::ID::SCENE || layoutIndex >= 0;
+    const bool known = id == SynthParams::ID::ON || layoutIndex >= 0;
     auto* param = known ? dynamic_cast<juce::RangedAudioParameter*> (processor.getAPVTS().getParameter (id)) : nullptr;
     if (param == nullptr) return;
 
@@ -440,8 +454,8 @@ void UiBridge::handleAction (const juce::String& action, const juce::var& payloa
         // One drawn stroke sends many of these; only the first asks for an undo point.
         if (boolOf (payload, "undo")) pushUndo();
         const int note = intOf (payload, "note", -1);
-        state.setStepNote (step, sub, state.storedNoteFor (note < 0 ? -1 : juce::jlimit (0, 127, note)));
-        if (note >= 0) previewSelected (state.getQuantizedStepNote (step, sub));
+        state.setEditStepNote (step, sub, state.storedNoteFor (note < 0 ? -1 : juce::jlimit (0, 127, note)));
+        if (note >= 0) previewSelected (state.getQuantizedEditStepNote (step, sub));
     }
     else if (action == "addSub" && validStep (step)) {
         pushUndo();
@@ -502,12 +516,12 @@ void UiBridge::handleAction (const juce::String& action, const juce::var& payloa
         state.removeNoteRange (intOf (payload, "index"));
     }
     else if (action == "setProbPercent") {
-        state.setRollPercent (intOf (payload, "percent", 100));
+        state.setEditRollPercent (intOf (payload, "percent", 100));
     }
     else if (action == "setChance" && validStep (step)) {
         // One drag sends many of these; only the first asks for an undo point.
         if (boolOf (payload, "undo")) pushUndo();
-        state.setStepChance (step, intOf (payload, "chance", 100));
+        state.setEditStepChance (step, intOf (payload, "chance", 100));
     }
     // ---- transport and settings
     else if (action == "playPause") {
@@ -533,8 +547,17 @@ void UiBridge::handleAction (const juce::String& action, const juce::var& payloa
             toast ("Could not save that patch");
         }
     }
-    else if (action == "editSynthScene") {
+    // ---- the A/B scene slider
+    else if (action == "setScenePos") {
+        setFloatParam (P::SCENE_POS, juce::jlimit (0.0f, 1.0f, static_cast<float> (static_cast<double> (payload["pos"]))));
+    }
+    else if (action == "editScene") {
         processor.setEditingSceneB (payload["scene"].toString() == "B");
+    }
+    else if (action == "clearSceneB") {
+        pushUndo();
+        state.clearSceneB();
+        if (auto* scene = processor.getSynthScene()) scene->clear();
     }
     else if (action == "clearSynthSceneValue") {
         const int index = SynthScene::indexOf (payload["id"].toString());
@@ -664,11 +687,14 @@ void UiBridge::previewSelected (int noteOverride) {
 
 void UiBridge::clearAll() {
     auto& state = processor.getState();
+    const bool b = state.isEditingSceneB(); // capturing B: B's notes become rests; the cycle length is shared
     for (int i = 0; i < state.getLength(); ++i) {
-        for (int n = 0; n < ParamConstants::MAX_SUBSTEPS; ++n) state.setStepNote (i, n, -1);
-        state.setStepNotesLength (i, 1);
-        state.setSelectedSubstepIndex (i, 0);
-        state.setStepChance (i, 100);
+        for (int n = 0; n < ParamConstants::MAX_SUBSTEPS; ++n) state.setEditStepNote (i, n, -1);
+        if (! b) {
+            state.setStepNotesLength (i, 1);
+            state.setSelectedSubstepIndex (i, 0);
+        }
+        state.setEditStepChance (i, 100);
     }
 }
 
@@ -697,13 +723,8 @@ void UiBridge::pushUndo() {
     auto& state = processor.getState();
     UndoEntry entry;
     entry.length = state.getLength();
-    for (int i = 0; i < ParamConstants::MAX_STEPS; ++i) {
-        auto& step = entry.steps[static_cast<size_t> (i)];
-        step.count = state.getStepNotesLength (i);
-        step.chance = state.getStepChance (i);
-        for (int n = 0; n < ParamConstants::MAX_SUBSTEPS; ++n)
-            step.notes[static_cast<size_t> (n)] = state.getStepNote (i, n);
-    }
+    for (int i = 0; i < ParamConstants::MAX_STEPS; ++i)
+        entry.steps[static_cast<size_t> (i)] = state.step (i).save(); // both scenes
     if (undoStack.size() >= maxUndoDepth) undoStack.erase (undoStack.begin());
     undoStack.push_back (entry);
 }
@@ -714,10 +735,7 @@ void UiBridge::undo() {
     const auto& entry = undoStack.back();
     for (int i = 0; i < ParamConstants::MAX_STEPS; ++i) {
         const auto& step = entry.steps[static_cast<size_t> (i)];
-        for (int n = 0; n < ParamConstants::MAX_SUBSTEPS; ++n)
-            state.setStepNote (i, n, step.notes[static_cast<size_t> (n)]);
-        state.setStepNotesLength (i, step.count);
-        state.setStepChance (i, step.chance);
+        state.step (i).load (step);
         state.setSelectedSubstepIndex (i, juce::jlimit (0, step.count - 1, state.getSelectedSubstepIndex (i)));
     }
     state.setLength (entry.length);

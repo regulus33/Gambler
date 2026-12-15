@@ -4,6 +4,7 @@
 #include "../InternalState.h"
 #include "../ModulationType.h"
 #include "../../data/Params.h"
+#include <array>
 
 /**
  * Step - A lightweight view into one step of the sequencer.
@@ -20,8 +21,15 @@
  */
 class Step {
 public:
-    Step(InternalState& s, int stepIndex)
-        : state(s), index(stepIndex) {}
+    // Which scene a Step reads and writes. Cycle length, playhead and CCs are shared.
+    //  A:     the step as it is.
+    //  B:     B's notes and chance where B has them, A's elsewhere; setting them writes B.
+    //  Heard: the notes heard with the slider at B (B's where it has them, else A's); setting
+    //         a note changes whichever that is. Chance is A's.
+    enum class View { A, B, Heard };
+
+    Step(InternalState& s, int stepIndex, View v = View::A)
+        : state(s), index(stepIndex), view(v) {}
 
     int getIndex() const { return index; }
 
@@ -30,11 +38,19 @@ public:
     // ========================================
 
     int note(int substep) const {
-        return state.getStepNote(index, substep);
+        return view == View::A ? state.getStepNote(index, substep) : state.getStepNoteB(index, substep);
     }
 
     void setNote(int substep, int noteNumber) {
-        state.setStepNote(index, substep, noteNumber);
+        if (view == View::B || (view == View::Heard && state.hasStepNoteB(index, substep)))
+            state.setStepNoteB(index, substep, noteNumber);
+        else
+            state.setStepNote(index, substep, noteNumber);
+    }
+
+    /** Whether scene B gives this substep a note (or rest) of its own. */
+    bool noteInB(int substep) const {
+        return state.hasStepNoteB(index, substep);
     }
 
     int substepCount() const {
@@ -79,11 +95,16 @@ public:
     // ========================================
 
     int chance() const {
-        return state.getStepChance(index);
+        return view == View::B ? state.getStepChanceB(index) : state.getStepChance(index);
     }
 
     void setChance(int percent) {
-        state.setStepChance(index, percent);
+        if (view == View::B) state.setStepChanceB(index, percent);
+        else state.setStepChance(index, percent);
+    }
+
+    bool chanceInB() const {
+        return state.hasStepChanceB(index);
     }
 
     // ========================================
@@ -159,16 +180,40 @@ public:
     // BULK NOTE OPERATIONS
     // ========================================
 
-    /** Copy notes, cycle length and chance: everything that moves with a step. */
-    void copyNotesFrom(const Step& other) {
+    /** Everything that moves with a step: notes, cycle length and chance, in both scenes. */
+    struct Data {
+        std::array<int, ParamConstants::MAX_SUBSTEPS> notes {}, notesB {};
+        int count = 1, chance = 100, chanceB = InternalState::sameAsA;
+    };
+
+    Data save() const {
+        Data d;
         for (int s = 0; s < ParamConstants::MAX_SUBSTEPS; s++) {
-            setNote(s, other.note(s));
+            d.notes[static_cast<size_t>(s)] = state.getStepNote(index, s);
+            d.notesB[static_cast<size_t>(s)] = state.rawStepNoteB(index, s);
         }
-        setSubstepCount(other.substepCount());
-        setChance(other.chance());
+        d.count = substepCount();
+        d.chance = state.getStepChance(index);
+        d.chanceB = state.rawStepChanceB(index);
+        return d;
+    }
+
+    void load(const Data& d) {
+        for (int s = 0; s < ParamConstants::MAX_SUBSTEPS; s++) {
+            state.setStepNote(index, s, d.notes[static_cast<size_t>(s)]);
+            state.setRawStepNoteB(index, s, d.notesB[static_cast<size_t>(s)]);
+        }
+        setSubstepCount(d.count);
+        state.setStepChance(index, d.chance);
+        state.setRawStepChanceB(index, d.chanceB);
+    }
+
+    void copyNotesFrom(const Step& other) {
+        load(other.save());
     }
 
 private:
     InternalState& state;
     int index;
+    View view;
 };

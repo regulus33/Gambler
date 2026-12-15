@@ -1142,19 +1142,19 @@ TEST_CASE ("Synth settings change scene B when the slider is nearer B", "[synth]
     auto& scene = *app.getSynthScene();
     const auto cutoffIndex = (size_t) SynthScene::indexOf ("flt_cutoff");
 
-    auto edit = [&] (const char* which) { bridge.handleAction ("editSynthScene", obj ({ { "scene", which } })); };
+    auto edit = [&] (const char* which) { bridge.handleAction ("editScene", obj ({ { "scene", which } })); };
 
     setParam ("flt_cutoff", 400.0);          // editing A: changes A
     REQUIRE (std::abs (apvts.getRawParameterValue ("flt_cutoff")->load() - 400.0f) < 0.5f);
     REQUIRE (scene.changes() == 0);
 
-    setParam ("scene_pos", 1.0);             // the slider alone doesn't pick the scene the knobs edit
+    bridge.handleAction ("setScenePos", obj ({ { "pos", 1.0 } }));             // the slider alone doesn't pick the scene the knobs edit
     setParam ("flt_cutoff", 450.0);
     REQUIRE (std::abs (apvts.getRawParameterValue ("flt_cutoff")->load() - 450.0f) < 0.5f);
     REQUIRE (scene.changes() == 0);
     setParam ("flt_cutoff", 400.0);
 
-    setParam ("scene_pos", 0.2);             // editing B with the slider anywhere
+    bridge.handleAction ("setScenePos", obj ({ { "pos", 0.2 } }));             // editing B with the slider anywhere
     edit ("B");
     setParam ("flt_cutoff", 6000.0);
     setParam ("osc1_model", 15);
@@ -1163,8 +1163,8 @@ TEST_CASE ("Synth settings change scene B when the slider is nearer B", "[synth]
     REQUIRE (std::abs (scene.get (cutoffIndex) - 6000.0f) < 1.0f);
 
     auto synth = bridge.buildSnapshot()["synth"];
-    REQUIRE (synth["scene"]["editing"] == "B");
-    REQUIRE ((int) synth["scene"]["changes"] == 2);
+    REQUIRE (bridge.buildSnapshot()["scene"]["editing"] == "B");
+    REQUIRE ((int) bridge.buildSnapshot()["scene"]["changes"] == 2);
     auto cutoff = param (synth, "flt_cutoff");
     REQUIRE (std::abs ((float) (double) cutoff["value"] - 6000.0f) < 1.0f); // the knob shows B
     REQUIRE ((double) cutoff["a"] < (double) cutoff["b"]);
@@ -1179,12 +1179,12 @@ TEST_CASE ("Synth settings change scene B when the slider is nearer B", "[synth]
     REQUIRE (scene.changes() == 1);
     REQUIRE_FALSE (scene.has ((size_t) SynthScene::indexOf ("flt_res")));
 
-    REQUIRE ((double) bridge.buildSnapshot()["synth"]["scene"]["pos"] == Catch::Approx (0.2));
+    REQUIRE ((double) bridge.buildSnapshot()["scene"]["pos"] == Catch::Approx (0.2));
 
-    setParam ("scene_pos", 0.3);
+    bridge.handleAction ("setScenePos", obj ({ { "pos", 0.3 } }));
     edit ("A");                              // the knobs show A again
     synth = bridge.buildSnapshot()["synth"];
-    REQUIRE (synth["scene"]["editing"] == "A");
+    REQUIRE (bridge.buildSnapshot()["scene"]["editing"] == "A");
     REQUIRE (std::abs ((float) (double) param (synth, "flt_cutoff")["value"] - 400.0f) < 0.5f);
 
     SECTION ("synth patches keep scene B; older patches clear it") {
@@ -1215,7 +1215,7 @@ TEST_CASE ("Synth settings change scene B when the slider is nearer B", "[synth]
 
     SECTION ("a sequence preset leaves the slider and scene B alone") {
         auto preset = app.getStateAsXml();
-        setParam ("scene_pos", 0.9);
+        bridge.handleAction ("setScenePos", obj ({ { "pos", 0.9 } }));
         app.loadStateFromXml (*preset);
         REQUIRE (apvts.getRawParameterValue ("scene_pos")->load() == Catch::Approx (0.9f));
         REQUIRE (scene.changes() == 1);

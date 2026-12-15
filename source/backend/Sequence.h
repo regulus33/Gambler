@@ -47,6 +47,41 @@ public:
     Step operator[](int i) { return step(i); }
 
     // ========================================
+    // SCENES (the A/B slider's sequence half)
+    // ========================================
+
+    /** The slider: 0 = A, 1 = B. Notes switch at halfway; chance and the Roll odds glide. */
+    float scenePos() const {
+        if (auto* p = apvts.getRawParameterValue(Params::Keys::ID::SCENE_POS))
+            return juce::jlimit(0.0f, 1.0f, p->load());
+        return 0.0f;
+    }
+    bool hearingB() const { return scenePos() >= 0.5f; }
+
+    /** While capturing scene B, note and chance edits (and Randomize, Clear) go to B. */
+    void setEditingSceneB(bool b) { editingB.store(b, std::memory_order_relaxed); }
+    bool isEditingSceneB() const { return editingB.load(std::memory_order_relaxed); }
+
+    /** The step as it's heard; and as it's edited: scene B while capturing it, else as heard
+        (so a note edit changes the note you see and hear). */
+    Step::View heardView() const { return hearingB() ? Step::View::Heard : Step::View::A; }
+    Step::View editView() const { return isEditingSceneB() ? Step::View::B : heardView(); }
+    Step editStep(int i) { return Step(internal, i, editView()); }
+    const Step editStep(int i) const { return Step(const_cast<InternalState&>(internal), i, editView()); }
+    Step soundingStep(int i) { return Step(internal, i, heardView()); }
+    const Step soundingStep(int i) const { return Step(const_cast<InternalState&>(internal), i, heardView()); }
+
+    /** A step's chance where the slider is: A's, gliding to B's. */
+    int playingChance(int i) const {
+        return mix(internal.getStepChance(i), internal.getStepChanceB(i));
+    }
+
+    /** The Roll odds where the slider is. */
+    int playingRollPercent() const {
+        return mix(internal.getRollPercent(), internal.getRollPercentB());
+    }
+
+    // ========================================
     // LENGTH
     // ========================================
 
@@ -233,20 +268,22 @@ public:
         int note;
         if (isRandom()) {
             int substepIdx = step(idx).advanceSubstep();
-            if (rolls(rollPercent())) {
+            // Rolled notes replace the note being heard: B's where the slider is at B and B has one
+            const bool toB = hearingB() && internal.hasStepNoteB(idx, substepIdx);
+            if (rolls(playingRollPercent())) {
                 int stored = scaleQ.bake(generateRandomNoteUnquantized());
-                queueNoteWrite(idx, substepIdx, stored);
+                queueNoteWrite(idx, substepIdx, stored, toB);
                 // Play the stored note the same way every later pass will (tickStep)
                 note = scaleQ.quantize(stored);
             } else {
-                queueNoteWrite(idx, substepIdx, -1);
+                queueNoteWrite(idx, substepIdx, -1, toB);
                 note = -1;
             }
         } else {
             note = tickStep(idx);
         }
 
-        if (note >= 0 && ! rolls(step(idx).chance()))
+        if (note >= 0 && ! rolls(playingChance(idx)))
             note = -1;
         lastPlayed.store(note, std::memory_order_relaxed);
         return note;
@@ -254,7 +291,7 @@ public:
 
     /** Tick a single step: advance its substep and return the quantized note. */
     int tickStep(int stepIndex) {
-        Step s = step(stepIndex);
+        Step s = soundingStep(stepIndex);
         int substepIndex = s.advanceSubstep();
         int note = s.note(substepIndex);
         if (note < 0) return note;
@@ -268,43 +305,19 @@ public:
     void nudgeLeft() {
         int len = length();
         if (len <= 1) return;
-
-        Step first = step(0);
-        std::array<int, ParamConstants::MAX_SUBSTEPS> tempNotes{};
-        for (int s = 0; s < ParamConstants::MAX_SUBSTEPS; s++)
-            tempNotes[s] = first.note(s);
-        int tempLen = first.substepCount();
-        int tempChance = first.chance();
-
+        const auto first = step(0).save();
         for (int i = 0; i < len - 1; i++)
             step(i).copyNotesFrom(step(i + 1));
-
-        Step last = step(len - 1);
-        for (int s = 0; s < ParamConstants::MAX_SUBSTEPS; s++)
-            last.setNote(s, tempNotes[s]);
-        last.setSubstepCount(tempLen);
-        last.setChance(tempChance);
+        step(len - 1).load(first);
     }
 
     void nudgeRight() {
         int len = length();
         if (len <= 1) return;
-
-        Step last = step(len - 1);
-        std::array<int, ParamConstants::MAX_SUBSTEPS> tempNotes{};
-        for (int s = 0; s < ParamConstants::MAX_SUBSTEPS; s++)
-            tempNotes[s] = last.note(s);
-        int tempLen = last.substepCount();
-        int tempChance = last.chance();
-
+        const auto last = step(len - 1).save();
         for (int i = len - 1; i > 0; i--)
             step(i).copyNotesFrom(step(i - 1));
-
-        Step first = step(0);
-        for (int s = 0; s < ParamConstants::MAX_SUBSTEPS; s++)
-            first.setNote(s, tempNotes[s]);
-        first.setSubstepCount(tempLen);
-        first.setChance(tempChance);
+        step(0).load(last);
     }
 
     // ========================================
@@ -327,7 +340,7 @@ public:
     }
 
     void randomizeStepNote(int stepIndex) {
-        Step s = step(stepIndex);
+        Step s = editStep(stepIndex);
         int len = s.substepCount();
         if (len <= 0) len = 1;
         for (int sub = 0; sub < len; ++sub) {
@@ -345,6 +358,9 @@ public:
                 int baked = scaleQ.bake(note);
                 if (baked != note)
                     s.setNote(sub, baked);
+                const int noteB = internal.rawStepNoteB(i, sub);
+                if (noteB >= 0 && scaleQ.bake(noteB) != noteB)
+                    internal.setRawStepNoteB(i, sub, scaleQ.bake(noteB));
             }
         }
     }
@@ -369,7 +385,8 @@ public:
 
         while (readIdx != writeIdx) {
             auto& entry = pendingNoteBuffer[readIdx % PENDING_NOTE_BUFFER_SIZE];
-            internal.setStepNote(entry.stepIndex, entry.substepIndex, entry.noteValue);
+            if (entry.sceneB) internal.setRawStepNoteB(entry.stepIndex, entry.substepIndex, entry.noteValue);
+            else internal.setStepNote(entry.stepIndex, entry.substepIndex, entry.noteValue);
             readIdx++;
             pendingNoteReadIndex.store(readIdx, std::memory_order_release);
         }
@@ -386,6 +403,11 @@ private:
     // Dice for chance and Roll odds. Only the audio thread rolls them (tick).
     std::minstd_rand dice { std::random_device{}() };
     std::atomic<int> lastPlayed { -1 };
+    std::atomic<bool> editingB { false };
+
+    int mix(int a, int b) const {
+        return a == b ? a : juce::roundToInt(static_cast<float>(a) + static_cast<float>(b - a) * scenePos());
+    }
 
     bool rolls(int percent) {
         if (percent >= 100) return true;
@@ -446,13 +468,14 @@ private:
         int stepIndex;
         int substepIndex;
         int noteValue;
+        bool sceneB;
     };
     static constexpr int PENDING_NOTE_BUFFER_SIZE = 64;
     std::array<PendingNoteWrite, PENDING_NOTE_BUFFER_SIZE> pendingNoteBuffer {};
     std::atomic<int> pendingNoteWriteIndex { 0 };
     std::atomic<int> pendingNoteReadIndex { 0 };
 
-    void queueNoteWrite(int stepIndex, int substepIndex, int noteValue) {
+    void queueNoteWrite(int stepIndex, int substepIndex, int noteValue, bool sceneB = false) {
         int wIdx = pendingNoteWriteIndex.load(std::memory_order_relaxed);
         int rIdx = pendingNoteReadIndex.load(std::memory_order_acquire);
         if (wIdx - rIdx >= PENDING_NOTE_BUFFER_SIZE) return;
@@ -460,6 +483,7 @@ private:
         entry.stepIndex = stepIndex;
         entry.substepIndex = substepIndex;
         entry.noteValue = noteValue;
+        entry.sceneB = sceneB;
         pendingNoteWriteIndex.store(wIdx + 1, std::memory_order_release);
     }
 

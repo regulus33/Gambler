@@ -93,6 +93,12 @@ public:
             return juce::Identifier("note_colour_" + juce::String(index));
         }
 
+        // Scene B: where B differs from A, the same names with a "b_" in front (b_step_X_note_Y,
+        // b_step_X_chance, b_roll_percent). No property: B is the same as A there.
+        static juce::Identifier sceneB(const juce::Identifier& a) {
+            return juce::Identifier("b_" + a.toString());
+        }
+
         // Root tree type
         static inline const juce::Identifier ROOT_TYPE {"InternalState"};
     };
@@ -166,6 +172,31 @@ public:
 
     int getRollPercent() const;
     void setRollPercent(int percent);
+
+    // ========================================
+    // SCENE B (the A/B scene slider's sequence half)
+    // ========================================
+    // B's value where B has one, else A's. Setting B to A's value takes it out of B.
+    int getStepNoteB(int stepIndex, int substepIndex) const;
+    void setStepNoteB(int stepIndex, int substepIndex, int noteNumber);
+    bool hasStepNoteB(int stepIndex, int substepIndex) const;
+    int getStepChanceB(int stepIndex) const;
+    void setStepChanceB(int stepIndex, int chance);
+    bool hasStepChanceB(int stepIndex) const;
+    int getRollPercentB() const;
+    void setRollPercentB(int percent);
+    bool hasRollPercentB() const;
+
+    // B's own value, or -2 for "the same as A" (for moving steps around with their B values)
+    static constexpr int sameAsA = -2;
+    int rawStepNoteB(int stepIndex, int substepIndex) const;
+    void setRawStepNoteB(int stepIndex, int substepIndex, int noteOrSame);
+    int rawStepChanceB(int stepIndex) const;
+    void setRawStepChanceB(int stepIndex, int chanceOrSame);
+
+    /** How many values scene B changes; and back to "B is the same as A". */
+    int sceneBChanges() const;
+    void clearSceneB();
 
     // ========================================
     // LEGACY CHANCE GRID (legacy JUCE editor only)

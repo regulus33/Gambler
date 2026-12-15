@@ -584,14 +584,8 @@ void PluginProcessor::handleSecondaryRowParam (const juce::String& id, bool isOn
         const int currentLength = state.getLength();
         const int newLength = juce::jmin (currentLength * 2, ParamConstants::MAX_STEPS);
         const int stepsToCopy = newLength - currentLength;
-        for (int i = 0; i < stepsToCopy; i++) {
-            const int dstIdx = currentLength + i;
-            state.setStepNotesLength (dstIdx, state.getStepNotesLength (i));
-            state.setStepChance (dstIdx, state.getStepChance (i));
-            for (int n = 0; n < ParamConstants::MAX_SUBSTEPS; n++) {
-                state.setStepNote (dstIdx, n, state.getStepNote (i, n));
-            }
-        }
+        for (int i = 0; i < stepsToCopy; i++)
+            state.step (currentLength + i).copyNotesFrom (state.step (i)); // scene B along with A
         state.setLength (newLength);
         DBG ("DUPLICATE triggered - new length: " + juce::String (newLength));
         return;
@@ -600,8 +594,8 @@ void PluginProcessor::handleSecondaryRowParam (const juce::String& id, bool isOn
         const int windowStart = state.getViewWindowStart();
         for (int i = windowStart; i < windowStart + 8 && i < ParamConstants::MAX_STEPS; i++) {
             for (int n = 0; n < ParamConstants::MAX_SUBSTEPS; n++)
-                state.setStepNote (i, n, -1);
-            state.setStepChance (i, 100);
+                state.setEditStepNote (i, n, -1); // in scene B while capturing it
+            state.setEditStepChance (i, 100);
         }
         DBG ("CLEAR_WINDOW triggered - cleared steps from " + juce::String (windowStart));
         return;
@@ -610,7 +604,7 @@ void PluginProcessor::handleSecondaryRowParam (const juce::String& id, bool isOn
         const int selectedStep = state.getSelectedStepForEditing();
         int sub = state.getSelectedSubstepIndex (selectedStep);
         if (sub < 0) sub = 0;
-        state.setStepNote (selectedStep, sub, -1);
+        state.setEditStepNote (selectedStep, sub, -1);
         DBG ("CLEAR_STEP triggered - cleared step " + juce::String (selectedStep)
              + " substep " + juce::String (sub));
         return;
@@ -618,9 +612,9 @@ void PluginProcessor::handleSecondaryRowParam (const juce::String& id, bool isOn
     if (id == Params::Keys::ID::CLEAR_STEP_ALL) {
         const int selectedStep = state.getSelectedStepForEditing();
         for (int n = 0; n < ParamConstants::MAX_SUBSTEPS; n++)
-            state.setStepNote (selectedStep, n, -1);
-        state.setStepNotesLength (selectedStep, 1);
-        state.setStepChance (selectedStep, 100);
+            state.setEditStepNote (selectedStep, n, -1);
+        if (! state.isEditingSceneB()) state.setStepNotesLength (selectedStep, 1); // cycle length is shared
+        state.setEditStepChance (selectedStep, 100);
         DBG ("CLEAR_STEP_ALL triggered - wiped step " + juce::String (selectedStep));
         return;
     }
@@ -650,19 +644,9 @@ void PluginProcessor::performShuffle() {
     for (int i = len - 1; i > 0; i--) {
         std::uniform_int_distribution<> dis (0, i);
         const int j = dis (gen);
-        const int lenI = state.getStepNotesLength (i);
-        const int chanceI = state.getStepChance (i);
-        state.setStepChance (i, state.getStepChance (j));
-        state.setStepChance (j, chanceI);
-        std::array<int, ParamConstants::MAX_SUBSTEPS> notesI{};
-        for (int n = 0; n < ParamConstants::MAX_SUBSTEPS; n++)
-            notesI[static_cast<size_t> (n)] = state.getStepNote (i, n);
-        state.setStepNotesLength (i, state.getStepNotesLength (j));
-        for (int n = 0; n < ParamConstants::MAX_SUBSTEPS; n++)
-            state.setStepNote (i, n, state.getStepNote (j, n));
-        state.setStepNotesLength (j, lenI);
-        for (int n = 0; n < ParamConstants::MAX_SUBSTEPS; n++)
-            state.setStepNote (j, n, notesI[static_cast<size_t> (n)]);
+        const auto stepI = state.step (i).save(); // scene B along with A
+        state.step (i).copyNotesFrom (state.step (j));
+        state.step (j).load (stepI);
     }
 }
 
@@ -1535,6 +1519,18 @@ void PluginProcessor::handleMidiMapping (const MidiMapping& mapping, int midiVal
                                          ? 0 : static_cast<int> (getState().scaleQuantizer().followMode()) + 1;
                     param->setValueNotifyingHost (param->convertTo0to1 (static_cast<float> (next)));
                 }
+            }
+            break;
+
+        case MidiControlId::SCENE_SLIDER:
+            if (auto* param = apvts.getParameter (Params::Keys::ID::SCENE_POS))
+                param->setValueNotifyingHost (juce::jlimit (0.0f, 1.0f, normalizedValue));
+            fireTickCallback();
+            break;
+        case MidiControlId::SCENE_CAPTURE:
+            if (isNoteOnOrCCPositive) {
+                setEditingSceneB (! isEditingSceneB());
+                fireTickCallback();
             }
             break;
 

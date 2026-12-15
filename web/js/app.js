@@ -63,6 +63,9 @@
     return 'rgb(' + d(n >> 16) + ',' + d((n >> 8) & 255) + ',' + d(n & 255) + ')';
   };
 
+  // A step's chance in the scene being edited: B's while capturing B (where it differs), else A's.
+  const editChance = (st) => (capturingB() && st.chanceB != null ? st.chanceB : st.chance);
+
   // ---- pads
   const padsEl = $('#pads');
   const pads = Array.from({ length: 8 }, (_, i) => {
@@ -196,10 +199,15 @@
     // ---- range
     drawRanges();
 
-    // ---- roll odds
-    $('#prob-val').textContent = S.probPercent + '%';
+    // ---- the scene slider
+    drawScene();
+
+    // ---- roll odds: A's, or B's while capturing B (with B's shown beside A's when it differs)
+    const odds = capturingB() && S.probPercentB != null ? S.probPercentB : S.probPercent;
+    $('#prob-val').textContent = capturingB() ? 'B ' + odds + '%'
+      : S.probPercent + '%' + (S.probPercentB != null ? ' \u00b7 B ' + S.probPercentB + '%' : '');
     const slider = $('#prob-slider');
-    if (!slider.matches(':active')) slider.value = S.probPercent;
+    if (!slider.matches(':active')) slider.value = odds;
 
     // ---- overview grid: only the rows the sequence uses, plus one spare row to drag the length into
     // (frozen while a length drag is in progress, so cells don't move under the finger)
@@ -231,6 +239,7 @@
       const note = isNote ? selStep.notes[i] : -1;
       root.className = 'slot' +
         (isAdd ? ' is-add' : note < 0 ? ' is-rest' : '') +
+        (isNote && selStep.nb && selStep.nb[i] ? ' in-b' : '') +
         (isNote && i === selStep.sel ? ' is-selected' : '') +
         (isNote && selStep.count > 1 ? ' can-remove' : '') +
         (isNote && selStep.count > 1 && i === shownSub(selStep) ? ' is-cur' : '');
@@ -258,13 +267,17 @@
         (abs === S.selectedStep && !ghost ? ' is-selected' : '') +
         (!ghost && playing && abs === S.currentStep ? ' is-playing' : '') +
         (editing ? ' is-dragging' : '') +
+        (!ghost && st.nb ? ' in-b' : '') +
         (!ghost && st.chance < 100 ? ' is-chancy' : '');
       pad.root.style.setProperty('--c', note >= 0 ? S.colours[note % 12] : '');
       pad.index.textContent = abs + 1;
-      pad.note.textContent = ghost ? '' : chancing ? st.chance + '%' : note >= 0 ? noteName(note) : '\u2013';
+      pad.note.textContent = ghost ? '' : chancing ? (capturingB() ? 'B ' : '') + editChance(st) + '%' : note >= 0 ? noteName(note) : '\u2013';
       pad.chance.hidden = ghost;
+      // the bar is A's chance; B's, where it differs, is a mark on it
       pad.chance.style.setProperty('--chance', ghost ? '' : st.chance + '%');
-      pad.chance.setAttribute('aria-valuenow', ghost ? '' : st.chance);
+      pad.chance.style.setProperty('--chance-b', ghost || st.chanceB == null ? '' : st.chanceB + '%');
+      pad.chance.classList.toggle('has-b', !ghost && st.chanceB != null);
+      pad.chance.setAttribute('aria-valuenow', ghost ? '' : editChance(st));
       pad.pips.innerHTML = !ghost && st.count > 1
         ? Array.from({ length: st.count }, (_, k) => '<i' + (k === shownSub(st) ? ' class="is-cur"' : '') + '></i>').join('')
         : '';
@@ -704,7 +717,6 @@
     $('#synth-on').setAttribute('aria-pressed', synth.on ? 'true' : 'false');
     $('#synth').classList.toggle('is-off', !synth.on);
     $('#patch-label').textContent = synth.patch || 'Patches';
-    drawScene(synth.scene || { pos: 0, editing: 'A', changes: 0 });
     $$('#synth-tabs button').forEach((b) => b.classList.toggle('is-on', b.dataset.t === ui.synthTab));
     $$('.synth-page').forEach((pg) => { pg.hidden = pg.dataset.tab !== ui.synthTab; });
     $$('.synth-card').forEach((c) => c.style.setProperty('--c', S.colours[+c.dataset.pc]));
@@ -739,12 +751,15 @@
   $('#patch-prev').addEventListener('click', () => send('cycleSynthPatch', { dir: -1 }));
   $('#patch-next').addEventListener('click', () => send('cycleSynthPatch', { dir: 1 }));
 
-  // The A/B scene slider: drag between the scenes. A is the knobs as they are; tap B to capture into
-  // scene B (knobs show and set B values) and tap it again to stop. Hold B to clear scene B.
+  // The A/B scene slider (top bar): drag between the scenes. A is everything as it is; tap B to
+  // capture into scene B (knobs, notes, chance and the Roll odds show and set B) and tap it again to
+  // stop. Hold B to clear scene B. Notes switch at halfway; the rest glides.
   let sceneLocal = null; // position while dragging, ahead of the engine's echo
-  const capturingB = () => !!(S.synth && S.synth.scene && S.synth.scene.editing === 'B');
-  const scenePos = () => (sceneLocal != null ? sceneLocal : (S.synth && S.synth.scene ? S.synth.scene.pos : 0));
-  function drawScene(scene) {
+  const sceneState = () => (S && S.scene) || { pos: 0, editing: 'A', changes: 0, synthChanges: 0 };
+  const capturingB = () => sceneState().editing === 'B';
+  const scenePos = () => (sceneLocal != null ? sceneLocal : sceneState().pos);
+  function drawScene() {
+    const scene = sceneState();
     const pos = scenePos();
     const track = $('#scene-track');
     track.style.setProperty('--pos', pos);
@@ -753,13 +768,13 @@
     $('#scene-b').classList.toggle('is-on', editingB);
     $('#scene-b').setAttribute('aria-pressed', editingB ? 'true' : 'false');
     $('#scene-b').dataset.changes = scene.changes || '';
-    $('#synth').classList.toggle('editing-b', editingB);
+    document.body.classList.toggle('capturing-b', editingB);
   }
   const setScene = (pos) => {
     sceneLocal = clamp(pos, 0, 1);
-    drawScene(S.synth.scene || {});
+    drawScene();
     Object.values(synthCtl).forEach((c) => c.marker && c.marker());
-    send('setSynthParam', { id: 'scene_pos', norm: sceneLocal });
+    send('setScenePos', { pos: sceneLocal });
   };
   (() => {
     const b = $('#scene-b');
@@ -771,10 +786,10 @@
       timer = setTimeout(() => { // a hold: clear scene B, after a confirmation
         timer = null;
         held = true;
-        const changes = (S.synth.scene || {}).changes || 0;
+        const changes = sceneState().changes || 0;
         openPopover(b, (root) => {
           if (!changes) { root.appendChild(el('div', 'menu-empty', 'Scene B is the same as A.')); return; }
-          root.appendChild(menuItem('close', 'Clear scene B (' + changes + ' changed)', () => { closePopover(); send('clearSynthSceneB'); }));
+          root.appendChild(menuItem('close', 'Clear scene B (' + changes + ' changed)', () => { closePopover(); send('clearSceneB'); }));
           root.appendChild(menuItem(null, 'Cancel', closePopover));
         });
       }, 700);
@@ -785,7 +800,7 @@
     b.addEventListener('contextmenu', (e) => e.preventDefault());
     b.addEventListener('click', () => {
       if (held) { held = false; return; } // the hold opened the menu; not a toggle
-      send('editSynthScene', { scene: capturingB() ? 'A' : 'B' });
+      send('editScene', { scene: capturingB() ? 'A' : 'B' });
     });
   })();
   (() => {
@@ -799,7 +814,7 @@
     track.addEventListener('pointercancel', end);
     track.addEventListener('keydown', (e) => {
       const step = { ArrowRight: 0.05, ArrowUp: 0.05, ArrowLeft: -0.05, ArrowDown: -0.05 }[e.key];
-      if (step) { e.preventDefault(); setScene((S.synth.scene ? S.synth.scene.pos : 0) + step); sceneLocal = null; }
+      if (step) { e.preventDefault(); setScene(sceneState().pos + step); sceneLocal = null; }
     });
   })();
 
@@ -1024,16 +1039,17 @@
       const step = ui.page * 8 + i;
       if (e.button || step >= S.length) return;
       bar.setPointerCapture(e.pointerId);
-      g = { id: e.pointerId, step, x: e.clientX, start: S.steps[step].chance, moved: false, width: bar.clientWidth };
+      g = { id: e.pointerId, step, x: e.clientX, start: editChance(S.steps[step]), moved: false, width: bar.clientWidth };
     });
     bar.addEventListener('pointermove', (e) => {
       if (!g || e.pointerId !== g.id) return;
       const dx = e.clientX - g.x;
       if (!g.moved && Math.abs(dx) < 6) return;
       const chance = clamp(Math.round(g.start + (dx / Math.max(60, g.width)) * 100), 0, 100);
-      if (!g.moved || chance !== S.steps[g.step].chance) {
+      if (!g.moved || chance !== editChance(S.steps[g.step])) {
         send('setChance', { step: g.step, chance, undo: !g.moved });
-        S.steps[g.step].chance = chance; // show it now; the engine's state push confirms it
+        // show it now; the engine's state push confirms it
+        if (capturingB()) S.steps[g.step].chanceB = chance; else S.steps[g.step].chance = chance;
       }
       g.moved = true;
       ui.chanceDrag = g.step;
@@ -1658,9 +1674,9 @@
         item.appendChild(del);
         root.appendChild(item);
       });
-      if (synth.scene && synth.scene.changes) {
+      if (sceneState().synthChanges) {
         root.appendChild(el('div', 'menu-sep'));
-        root.appendChild(menuItem(null, 'Clear scene B (' + synth.scene.changes + ' changed)', () => { closePopover(); send('clearSynthSceneB'); }));
+        root.appendChild(menuItem(null, 'Clear the synth\u2019s scene B (' + sceneState().synthChanges + ' changed)', () => { closePopover(); send('clearSynthSceneB'); }));
       }
       root.appendChild(el('div', 'menu-sep'));
       const row = el('form', 'menu-row', '<input type="text" maxlength="40" placeholder="Patch name" aria-label="Patch name" autocomplete="off"><button class="chip solid" type="submit">Save</button>');

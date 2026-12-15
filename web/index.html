@@ -21,6 +21,13 @@
 
     <div id="view-seg" class="seg view-seg" role="group" aria-label="Upper view"><button data-v="scale">Scale</button><button data-v="melody">Melody</button><button data-v="synth" hidden>Synth</button></div>
 
+    <!-- The A/B scene slider: the sequence's and the synth's scenes. B captures into scene B. -->
+    <div id="scene" class="scene" role="group" aria-label="Scene slider">
+      <span id="scene-a" class="scene-end scene-label" aria-hidden="true">A</span>
+      <div id="scene-track" class="scene-track" role="slider" tabindex="0" aria-label="Scene" data-learn="scene"><div class="scene-thumb"></div></div>
+      <button id="scene-b" class="chip scene-end" data-learn="scene-b" aria-label="Capture scene B (hold to clear it)" aria-pressed="false">B</button>
+    </div>
+
     <div class="bar-spacer"></div>
 
     <button id="tempo" class="tempo" aria-label="Tempo. Drag up or down to change"><b id="tempo-val">120</b><small>BPM</small></button>
@@ -54,11 +61,6 @@
           <button id="patch-next" class="icon-btn" data-icon="chevR" aria-label="Next synth patch"></button>
         </div>
         <div id="synth-tabs" class="seg synth-tabs" role="tablist" aria-label="Synth page"><button data-t="osc">Osc</button><button data-t="shape">Filter &amp; Amp</button><button data-t="fx">FX</button><button data-t="mod">Mod</button></div>
-          <div id="scene" class="scene" role="group" aria-label="Scene slider">
-            <span id="scene-a" class="scene-end scene-label" aria-hidden="true">A</span>
-            <div id="scene-track" class="scene-track" role="slider" tabindex="0" aria-label="Scene"><div class="scene-thumb"></div></div>
-            <button id="scene-b" class="chip scene-end" aria-label="Capture scene B (hold to clear it)" aria-pressed="false">B</button>
-          </div>
         <div class="bar-spacer"></div>
         <div id="synth-mode" class="seg" role="group" aria-label="Voice mode"></div>
       </div>

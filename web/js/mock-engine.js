@@ -26,7 +26,21 @@
       cur: -1,
       sel: 0,
       chance: 100, // % chance the step plays each time it comes round
+      notesB: Array(MAX_SUBS).fill(null), // scene B: a note (or -1, a rest) where B differs, else null
+      chanceB: null,
     });
+
+    // ---------- scenes: notes switch at halfway, chance and the Roll odds glide ----------
+    const hearingB = () => s.scenePos >= 0.5;
+    const capturing = () => s.editing === 'B';
+    const noteB = (st, i) => (st.notesB[i] != null ? st.notesB[i] : st.notes[i]);
+    // the note as heard (and, outside capture, edited); B's while capturing
+    const shownNote = (st, i) => (capturing() || hearingB() ? noteB(st, i) : st.notes[i]);
+    const mix = (a, b) => (b == null || a === b ? a : Math.round(a + (b - a) * s.scenePos));
+    function writeNote(st, i, v) { // capturing: B; else the note on screen
+      if (capturing() || (hearingB() && st.notesB[i] != null)) st.notesB[i] = v === st.notes[i] ? null : v;
+      else st.notes[i] = v;
+    }
 
     const s = {
       length: 16,
@@ -43,6 +57,9 @@
       rangeFollow: 0,
       chord: [], // set by the test-only action midiChord: there is no MIDI input in a browser
       probPercent: 100, // while rolling: % of rolled steps that get a note rather than a rest
+      probPercentB: null, // scene B's, where it differs
+      scenePos: 0, // the A/B scene slider
+      editing: 'A', // 'B' while capturing into scene B
       colours: DEFAULT_COLOURS.slice(),
       bpm: 120,
       subdivision: 2,
@@ -228,22 +245,19 @@
       let note;
       let changed = false;
 
+      // rolled notes replace the note being heard
+      const heardB = hearingB() && st.notesB[sub] != null;
       if (s.roll) {
-        if (!rolls(s.probPercent)) {
-          st.notes[sub] = -1;
-          note = -1;
-        } else {
-          const raw = randomNote();
-          st.notes[sub] = bake(raw);
-          note = quantize(st.notes[sub]);
-        }
+        const v = rolls(mix(s.probPercent, s.probPercentB)) ? bake(randomNote()) : -1;
+        if (heardB) st.notesB[sub] = v; else st.notes[sub] = v;
+        note = quantize(v);
         changed = true;
       } else {
-        note = quantize(st.notes[sub]);
+        note = quantize(hearingB() ? noteB(st, sub) : st.notes[sub]);
       }
 
       // the step's own chance is rolled on every pass, rolling or not
-      if (note >= 0 && !rolls(st.chance)) note = -1;
+      if (note >= 0 && !rolls(mix(st.chance, st.chanceB))) note = -1;
 
       playNote(note, stepMs() * s.noteLength);
       emit('tick', { step: idx, sub, note });
@@ -333,7 +347,7 @@
         add(g, 'mod' + n + '_amount', 'Amount', 'bipolar', -1, 1, 0.5);
       }
       // scene: the A/B slider; sceneB: id -> value where scene B differs from A
-      return { on: false, params, modTargets, patch: '', patches: {}, scene: 0, editing: 'A', sceneB: {} }; // patches: name -> { id: value }
+      return { on: false, params, modTargets, patch: '', patches: {}, sceneB: {} }; // patches: name -> { id: value }
     })();
 
     function synthSnapshot() {
@@ -342,11 +356,10 @@
         patch: synth.patch,
         patches: Object.keys(synth.patches).sort((a, b) => a.localeCompare(b)),
         modTargets: synth.modTargets,
-        scene: { pos: synth.scene, editing: synth.editing, changes: Object.keys(synth.sceneB).length },
         params: synth.params.map((p) => {
           const norm = (v) => (v - p.min) / (p.max - p.min);
           const inB = p.id in synth.sceneB;
-          const value = synth.editing === 'B' && inB ? synth.sceneB[p.id] : p.value;
+          const value = s.editing === 'B' && inB ? synth.sceneB[p.id] : p.value;
           return {
             id: p.id, group: p.group, label: p.label, value,
             norm: norm(value),
@@ -377,13 +390,19 @@
     function snapshot() {
       return {
         ...s,
-        steps: s.steps.map((st) => ({
-          count: st.count,
-          cur: st.cur,
-          sel: st.sel,
-          chance: st.chance,
-          notes: st.notes.map(quantize), // the UI only ever shows what will sound
-        })),
+        steps: s.steps.map((st) => {
+          const nb = st.notesB.map((v, i) => v != null && i < st.count);
+          return {
+            count: st.count,
+            cur: st.cur,
+            sel: st.sel,
+            chance: st.chance,
+            ...(st.chanceB != null ? { chanceB: st.chanceB } : {}),
+            notes: st.notes.map((_, i) => quantize(shownNote(st, i))), // the UI only ever shows what will sound
+            ...(nb.some(Boolean) ? { nb } : {}),
+          };
+        }),
+        scene: { pos: s.scenePos, editing: s.editing, changes: sceneChanges() + synthChanges(), synthChanges: synthChanges() },
         canUndo: undoStack.length > 0,
         ranges: s.ranges.map((r) => ({ ...r })),
         chord: chord() ? s.chord.slice() : [],
@@ -392,6 +411,13 @@
         synth: synthSnapshot(),
       };
     }
+
+    function sceneChanges() {
+      let n = s.probPercentB != null ? 1 : 0;
+      s.steps.forEach((st) => { n += st.notesB.filter((v) => v != null).length + (st.chanceB != null ? 1 : 0); });
+      return n;
+    }
+    const synthChanges = () => Object.keys(synth.sceneB).length;
 
     let pending = false;
     function emitState() {
@@ -405,7 +431,7 @@
 
     // ---------- actions ----------
     const audition = (step, sub) => {
-      if (s.previewNotes) playNote(quantize(s.steps[step].notes[sub]), 220);
+      if (s.previewNotes) playNote(quantize(shownNote(s.steps[step], sub)), 220);
     };
 
     const actions = {
@@ -428,7 +454,7 @@
       shiftNote({ step, sub, delta }) {
         if (!anyScale()) return;
         const st = s.steps[step];
-        let n = quantize(st.notes[sub]);
+        let n = quantize(shownNote(st, sub));
         const allowed = allowedNote;
         if (n < 0) {
           n = nearest(Math.round((s.ranges[0].min + s.ranges[0].max) / 2), allowed);
@@ -442,14 +468,14 @@
             n = m;
           }
         }
-        st.notes[sub] = chord() ? unproject(n) : n;
+        writeNote(st, sub, chord() ? unproject(n) : n);
         audition(step, sub);
       },
       setNote({ step, sub, note, undo }) {
         const st = s.steps[step];
         if (!st || sub < 0 || sub >= st.count) return;
         if (undo) pushUndo();
-        st.notes[sub] = note < 0 ? -1 : chord() ? unproject(note) : bake(clamp(note, 0, 127));
+        writeNote(st, sub, note < 0 ? -1 : chord() ? unproject(note) : bake(clamp(note, 0, 127)));
         if (note >= 0) audition(step, sub);
       },
       addSub({ step }) {
@@ -457,6 +483,7 @@
         if (st.count >= MAX_SUBS) return;
         pushUndo();
         st.notes[st.count] = st.notes[st.sel];
+        st.notesB[st.count] = st.notesB[st.sel];
         st.sel = st.count;
         st.count++;
         audition(step, st.sel);
@@ -467,6 +494,8 @@
         pushUndo();
         st.notes.splice(sub, 1);
         st.notes.push(-1);
+        st.notesB.splice(sub, 1);
+        st.notesB.push(null);
         st.count--;
         st.sel = clamp(st.sel, 0, st.count - 1);
         if (st.cur >= st.count) st.cur = -1;
@@ -498,7 +527,7 @@
         const newLen = Math.min(MAX_STEPS, s.length * 2);
         for (let i = s.length; i < newLen; i++) {
           const src = s.steps[i - s.length];
-          s.steps[i] = { ...src, notes: src.notes.slice(), cur: -1 };
+          s.steps[i] = { ...src, notes: src.notes.slice(), notesB: src.notesB.slice(), cur: -1 };
         }
         s.length = newLen;
       },
@@ -512,19 +541,25 @@
         pushUndo();
         const targets = scope === 'all' ? s.steps.slice(0, s.length) : [s.steps[s.selectedStep]];
         targets.forEach((st) => {
-          for (let i = 0; i < st.count; i++) st.notes[i] = bake(randomNote());
+          for (let i = 0; i < st.count; i++) writeNote(st, i, bake(randomNote()));
         });
         if (scope !== 'all') audition(s.selectedStep, s.steps[s.selectedStep].sel);
       },
       clear({ scope }) {
         pushUndo();
+        const wipe = (i) => { // capturing B: rests in B only (the cycle length is shared)
+          if (!capturing()) { s.steps[i] = makeStep(-1); return; }
+          const st = s.steps[i];
+          for (let k = 0; k < MAX_SUBS; k++) st.notesB[k] = st.notes[k] === -1 ? null : -1;
+          st.chanceB = st.chance === 100 ? null : 100;
+        };
         if (scope === 'all') {
-          for (let i = 0; i < s.length; i++) s.steps[i] = makeStep(-1);
+          for (let i = 0; i < s.length; i++) wipe(i);
         } else if (scope === 'page') {
-          for (let i = s.page * 8; i < s.page * 8 + 8; i++) s.steps[i] = makeStep(-1);
+          for (let i = s.page * 8; i < s.page * 8 + 8; i++) wipe(i);
         } else {
           const st = s.steps[s.selectedStep];
-          st.notes[st.sel] = -1;
+          writeNote(st, st.sel, -1);
         }
       },
       undo() {
@@ -557,13 +592,17 @@
       },
 
       setProbPercent({ percent }) {
-        s.probPercent = clamp(percent, 0, 100);
+        const v = clamp(percent, 0, 100);
+        if (capturing()) s.probPercentB = v === s.probPercent ? null : v;
+        else s.probPercent = v;
       },
       setChance({ step, chance, undo }) {
         const st = s.steps[step];
         if (!st) return;
         if (undo) pushUndo();
-        st.chance = clamp(Math.round(chance), 0, 100);
+        const v = clamp(Math.round(chance), 0, 100);
+        if (capturing()) st.chanceB = v === st.chance ? null : v;
+        else st.chance = v;
       },
 
       playPause() {
@@ -652,20 +691,29 @@
       },
       setSynthParam({ id, norm, value }) {
         if (id === 'synth_on') { synth.on = !!value; return; }
-        if (id === 'scene_pos') { synth.scene = Math.min(1, Math.max(0, norm !== undefined ? norm : value)); return; }
         const p = synth.params.find((q) => q.id === id);
         if (!p) return;
         let v = norm !== undefined ? p.min + Math.min(1, Math.max(0, norm)) * (p.max - p.min) : value;
         if (p.choices || p.unit === 'int') v = Math.round(v);
         v = Math.min(p.max, Math.max(p.min, v));
-        if (synth.editing === 'B') { // editing B: scene B changes, A stays
+        if (s.editing === 'B') { // editing B: scene B changes, A stays
           if (v === p.value) delete synth.sceneB[p.id]; else synth.sceneB[p.id] = v;
           return;
         }
         p.value = v;
       },
-      editSynthScene({ scene }) {
-        synth.editing = scene === 'B' ? 'B' : 'A';
+      // ---- the A/B scene slider
+      setScenePos({ pos }) {
+        s.scenePos = clamp(+pos || 0, 0, 1);
+      },
+      editScene({ scene }) {
+        s.editing = scene === 'B' ? 'B' : 'A';
+      },
+      clearSceneB() {
+        pushUndo();
+        s.steps.forEach((st) => { st.notesB.fill(null); st.chanceB = null; });
+        s.probPercentB = null;
+        synth.sceneB = {};
       },
       clearSynthSceneValue({ id }) {
         delete synth.sceneB[id];

@@ -324,7 +324,7 @@ namespace SynthParams {
         layout.add (std::make_unique<AudioParameterChoice> (ParameterID { ID::MODE, v }, "Voice mode",
                                                             StringArray { "Mono", "Legato", "Overlap" }, 0));
         addFloat (ID::VOLUME, "Synth volume", { -60.0f, 6.0f, 0.1f }, -6.0f);
-        addFloat (ID::SCENE, "Scene", { 0.0f, 1.0f }, 0.0f);
+        // ID::SCENE (the slider) is in the main layout (Params.h): the sequence has scenes too
 
         for (int i = 0; i < kNumOscillators; ++i) {
             const auto n = "Osc " + String (i + 1) + " ";

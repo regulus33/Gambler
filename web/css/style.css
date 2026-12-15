@@ -428,7 +428,9 @@ legend { padding: 14px 0 6px; font-size: 10px; font-weight: 700; letter-spacing:
   .pads { gap: 5px; }
   .pad { aspect-ratio: 1; max-width: 100%; }
   .pad-index { display: none; }
+  .pad.in-b::before { left: 5px; }
   .pad-note { font-size: 12px; }
+  .bar .scene { order: 10; flex: 1 1 100%; max-width: none; } /* the scene slider gets a row of its own */
   .actions { grid-template-columns: repeat(5, minmax(0, 1fr)); }
   .action-text { flex-direction: column; align-items: center; gap: 0; }
   .actions { grid-auto-rows: clamp(52px, 8vh, 96px); }
@@ -567,7 +569,18 @@ legend { padding: 14px 0 6px; font-size: 10px; font-weight: 700; letter-spacing:
 .ctl.in-b .ctl-label::before { content: "B"; display: inline-block; margin-right: 4px; padding: 0 3px; border-radius: 2px; background: var(--ink); color: var(--on-colour); font-size: 9px; line-height: 12px; }
 .knob-scene { fill: none; stroke: var(--ink); stroke-width: 3; stroke-linecap: round; opacity: 0.7; }
 .knob-now { fill: var(--cream); stroke: var(--bg); stroke-width: 1.5; } /* where the slider has it now */
-.synth-panel.editing-b { outline: 2px solid var(--cream); outline-offset: 3px; border-radius: var(--r); } /* capturing B: an outline in B's colour */
+/* capturing B: the whole window outlined in B's colour */
+.capturing-b .app { box-shadow: inset 0 0 0 2px var(--cream); }
+/* a step or cycle note scene B changes: a small B */
+.pad.in-b::before, .slot.in-b::before {
+  content: "B"; position: absolute; top: 5px; left: 26px; padding: 0 3px; border-radius: 2px;
+  background: var(--on-colour); color: var(--cream); font-size: 9px; font-weight: 800; line-height: 12px;
+}
+.slot.in-b::before { top: 3px; left: 3px; }
+/* a step's chance in scene B, where it differs: a mark on the chance bar */
+.pad-chance.has-b b { overflow: visible; }
+.pad-chance.has-b b::after { content: ""; position: absolute; top: -3px; bottom: -3px; width: 3px; border-radius: 2px; left: calc(var(--chance-b) - 1.5px); background: var(--on-colour); }
+.pad.is-rest .pad-chance.has-b b::after { background: var(--ink); }
 
 /* a knob an LFO moves: a small square in that LFO's colour after its label */
 .ctl.is-mod .ctl-label::after { content: ""; display: inline-block; width: 6px; height: 6px; margin-left: 4px; vertical-align: 1px; background: var(--mc); }
@@ -607,7 +620,6 @@ legend { padding: 14px 0 6px; font-size: 10px; font-weight: 700; letter-spacing:
   .synth-head { flex-wrap: wrap; row-gap: 6px; }
   .synth-head .bar-spacer { display: none; }
   .synth-tabs { margin-left: auto; }
-  .scene { order: 10; flex: 1 1 60%; min-width: 220px; }
   #synth-mode { order: 11; }
 }
 @media (max-width: 1000px) {

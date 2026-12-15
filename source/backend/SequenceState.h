@@ -92,6 +92,37 @@ public:
     int getLastPlayedNote() const { return seq.lastPlayedNote(); }
 
     // ========================================
+    // SCENES (the A/B slider's sequence half). "Edit" calls go to scene B while it's being
+    // captured, else to A; structural changes (nudge, shuffle, cycle slots) carry B along.
+    // ========================================
+
+    float getScenePos() const { return seq.scenePos(); }
+    bool hearingSceneB() const { return seq.hearingB(); }
+    void setEditingSceneB(bool b) { seq.setEditingSceneB(b); }
+    bool isEditingSceneB() const { return seq.isEditingSceneB(); }
+    Step editStep(int i) { return seq.editStep(i); }
+    const Step editStep(int i) const { return seq.editStep(i); }
+    const Step soundingStep(int i) const { return seq.soundingStep(i); }
+    Step sceneStep(int i, Step::View view) const { return Step(const_cast<InternalState&>(internalState), i, view); }
+
+    void setEditStepNote(int stepIndex, int substepIndex, int note) { editStep(stepIndex).setNote(substepIndex, note); }
+    void setEditStepChance(int stepIndex, int chance) { editStep(stepIndex).setChance(chance); }
+    int getEditRollPercent() const { return isEditingSceneB() ? internalState.getRollPercentB() : getRollPercent(); }
+    void setEditRollPercent(int percent) {
+        if (isEditingSceneB()) internalState.setRollPercentB(percent);
+        else setRollPercent(percent);
+    }
+    int getRollPercentB() const { return internalState.getRollPercentB(); }
+    bool hasRollPercentB() const { return internalState.hasRollPercentB(); }
+    int getQuantizedEditStepNote(int stepIndex, int substepIndex) const {
+        const int note = editStep(stepIndex).note(substepIndex);
+        return note < 0 ? note : quantizeNoteToGlobalScale(note);
+    }
+
+    int sceneBChanges() const { return internalState.sceneBChanges(); }
+    void clearSceneB() { internalState.clearSceneB(); }
+
+    // ========================================
     // LEGACY CHANCE GRID (legacy JUCE editor only; playback ignores it)
     // ========================================
 
@@ -168,13 +199,13 @@ public:
     int getSelectedNoteForStep(int stepIndex) const {
         int substepIdx = step(stepIndex).selectedSubstep();
         if (substepIdx < 0) substepIdx = 0;
-        return getQuantizedStepNote(stepIndex, substepIdx);
+        return getQuantizedEditStepNote(stepIndex, substepIdx); // the note on screen
     }
 
     void updateSelectedNoteForStep(int stepIndex, int noteNumber) {
         int substepIdx = step(stepIndex).selectedSubstep();
         if (substepIdx < 0) substepIdx = 0;
-        step(stepIndex).setNote(substepIdx, bakeNoteForStorage(noteNumber));
+        editStep(stepIndex).setNote(substepIdx, bakeNoteForStorage(noteNumber));
     }
 
     bool stepHasRest(int stepIndex) const {
@@ -188,7 +219,7 @@ public:
      */
     int shiftStepNote(int stepIndex, int substepIndex, int delta) {
         const auto filter = scaleQ.editFilter();
-        int note = getQuantizedStepNote(stepIndex, substepIndex);
+        int note = getQuantizedEditStepNote(stepIndex, substepIndex);
 
         if (note < 0) {
             note = filter.nearest((scaleQ.rangeMin() + scaleQ.rangeMax() + 1) / 2);
@@ -203,7 +234,7 @@ public:
             }
         }
 
-        step(stepIndex).setNote(substepIndex, filter.unproject(note));
+        editStep(stepIndex).setNote(substepIndex, filter.unproject(note));
         return note;
     }
 
@@ -219,7 +250,9 @@ public:
         Step s = step(stepIndex);
         const int count = s.substepCount();
         if (count >= ParamConstants::MAX_SUBSTEPS) return false;
-        s.setNote(count, s.note(juce::jlimit(0, count - 1, s.selectedSubstep())));
+        const int from = juce::jlimit(0, count - 1, s.selectedSubstep());
+        s.setNote(count, s.note(from));
+        internalState.setRawStepNoteB(stepIndex, count, internalState.rawStepNoteB(stepIndex, from));
         s.setSubstepCount(count + 1);
         s.setSelectedSubstep(count);
         return true;
@@ -230,9 +263,12 @@ public:
         Step s = step(stepIndex);
         const int count = s.substepCount();
         if (count <= 1 || substepIndex < 0 || substepIndex >= count) return false;
-        for (int i = substepIndex; i < count - 1; ++i)
+        for (int i = substepIndex; i < count - 1; ++i) {
             s.setNote(i, s.note(i + 1));
+            internalState.setRawStepNoteB(stepIndex, i, internalState.rawStepNoteB(stepIndex, i + 1));
+        }
         s.setNote(count - 1, -1);
+        internalState.setRawStepNoteB(stepIndex, count - 1, InternalState::sameAsA);
         s.setSubstepCount(count - 1);
         s.setSelectedSubstep(juce::jlimit(0, count - 2, s.selectedSubstep()));
         if (s.currentSubstep() >= count - 1) s.setCurrentSubstep(-1);

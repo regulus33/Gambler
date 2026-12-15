@@ -187,6 +187,101 @@ void InternalState::setRollPercent(int percent) {
 }
 
 // ========================================
+// SCENE B
+// ========================================
+
+namespace {
+    bool validStepSub(int stepIndex, int substepIndex) {
+        return stepIndex >= 0 && stepIndex < ParamConstants::MAX_STEPS
+            && substepIndex >= 0 && substepIndex < ParamConstants::MAX_SUBSTEPS;
+    }
+}
+
+int InternalState::rawStepNoteB(int stepIndex, int substepIndex) const {
+    if (! validStepSub(stepIndex, substepIndex)) return sameAsA;
+    const auto* v = tree.getPropertyPointer(IDs::sceneB(IDs::stepNote(stepIndex, substepIndex)));
+    return v != nullptr ? static_cast<int>(*v) : sameAsA;
+}
+
+void InternalState::setRawStepNoteB(int stepIndex, int substepIndex, int noteOrSame) {
+    if (! validStepSub(stepIndex, substepIndex)) return;
+    const auto id = IDs::sceneB(IDs::stepNote(stepIndex, substepIndex));
+    if (noteOrSame == sameAsA) tree.removeProperty(id, nullptr);
+    else tree.setProperty(id, juce::jlimit(-1, 127, noteOrSame), nullptr);
+}
+
+int InternalState::getStepNoteB(int stepIndex, int substepIndex) const {
+    const int b = rawStepNoteB(stepIndex, substepIndex);
+    return b != sameAsA ? b : getStepNote(stepIndex, substepIndex);
+}
+
+bool InternalState::hasStepNoteB(int stepIndex, int substepIndex) const {
+    return rawStepNoteB(stepIndex, substepIndex) != sameAsA;
+}
+
+void InternalState::setStepNoteB(int stepIndex, int substepIndex, int noteNumber) {
+    noteNumber = juce::jlimit(-1, 127, noteNumber);
+    setRawStepNoteB(stepIndex, substepIndex, noteNumber == getStepNote(stepIndex, substepIndex) ? sameAsA : noteNumber);
+}
+
+int InternalState::rawStepChanceB(int stepIndex) const {
+    if (stepIndex < 0 || stepIndex >= ParamConstants::MAX_STEPS) return sameAsA;
+    const auto* v = tree.getPropertyPointer(IDs::sceneB(IDs::stepChance(stepIndex)));
+    return v != nullptr ? juce::jlimit(0, 100, static_cast<int>(*v)) : sameAsA;
+}
+
+void InternalState::setRawStepChanceB(int stepIndex, int chanceOrSame) {
+    if (stepIndex < 0 || stepIndex >= ParamConstants::MAX_STEPS) return;
+    const auto id = IDs::sceneB(IDs::stepChance(stepIndex));
+    if (chanceOrSame == sameAsA) tree.removeProperty(id, nullptr);
+    else tree.setProperty(id, juce::jlimit(0, 100, chanceOrSame), nullptr);
+}
+
+int InternalState::getStepChanceB(int stepIndex) const {
+    const int b = rawStepChanceB(stepIndex);
+    return b != sameAsA ? b : getStepChance(stepIndex);
+}
+
+bool InternalState::hasStepChanceB(int stepIndex) const {
+    return rawStepChanceB(stepIndex) != sameAsA;
+}
+
+void InternalState::setStepChanceB(int stepIndex, int chance) {
+    chance = juce::jlimit(0, 100, chance);
+    setRawStepChanceB(stepIndex, chance == getStepChance(stepIndex) ? sameAsA : chance);
+}
+
+int InternalState::getRollPercentB() const {
+    const auto* v = tree.getPropertyPointer(IDs::sceneB(IDs::ROLL_PERCENT));
+    return v != nullptr ? juce::jlimit(0, 100, static_cast<int>(*v)) : getRollPercent();
+}
+
+bool InternalState::hasRollPercentB() const {
+    return tree.hasProperty(IDs::sceneB(IDs::ROLL_PERCENT));
+}
+
+void InternalState::setRollPercentB(int percent) {
+    percent = juce::jlimit(0, 100, percent);
+    const auto id = IDs::sceneB(IDs::ROLL_PERCENT);
+    if (percent == getRollPercent()) tree.removeProperty(id, nullptr);
+    else tree.setProperty(id, percent, nullptr);
+}
+
+int InternalState::sceneBChanges() const {
+    int count = 0;
+    for (int i = 0; i < tree.getNumProperties(); ++i)
+        if (tree.getPropertyName(i).toString().startsWith("b_")) ++count;
+    return count;
+}
+
+void InternalState::clearSceneB() {
+    juce::Array<juce::Identifier> names;
+    for (int i = 0; i < tree.getNumProperties(); ++i)
+        if (tree.getPropertyName(i).toString().startsWith("b_")) names.add(tree.getPropertyName(i));
+    for (const auto& name : names) tree.removeProperty(name, nullptr);
+}
+
+// ========================================
 // LEGACY CHANCE GRID
 // ========================================
 

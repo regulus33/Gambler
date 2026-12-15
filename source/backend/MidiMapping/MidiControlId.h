@@ -89,6 +89,10 @@ enum class MidiControlId {
     BUTTON_CLEAR_PAGE,
     RANGE_FOLLOW,
 
+    // ========== THE A/B SCENE SLIDER ==========
+    SCENE_SLIDER,
+    SCENE_CAPTURE,  // the B button: capture into scene B on/off
+
     // ========== Total count ==========
     COUNT
 };
@@ -169,6 +173,8 @@ inline std::string getMidiControlName(MidiControlId id) {
         case MidiControlId::BUTTON_RANDOMIZE_ALL: return "Randomize All";
         case MidiControlId::BUTTON_CLEAR_PAGE:    return "Clear Page";
         case MidiControlId::RANGE_FOLLOW:         return "Range Follows Chord";
+        case MidiControlId::SCENE_SLIDER:         return "Scene Slider";
+        case MidiControlId::SCENE_CAPTURE:        return "Capture Scene B";
 
         default: return "Unknown Control";
     }
