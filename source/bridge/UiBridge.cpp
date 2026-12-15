@@ -302,29 +302,55 @@ juce::var UiBridge::synthState() const {
     auto* synth = new juce::DynamicObject();
     synth->setProperty ("on", apvts.getRawParameterValue (SynthParams::ID::ON)->load() > 0.5f);
 
+    // The knobs show the scene being edited (picked with the A/B buttons, apart from the slider). A
+    // setting B changes also carries both scenes' positions (a, b) for the UI's marks.
+    const auto* scene = processor.getSynthScene();
+    const float scenePos = apvts.getRawParameterValue (SynthParams::ID::SCENE)->load();
+    const bool editingB = scene != nullptr && processor.isEditingSceneB();
+
     juce::Array<juce::var> params;
-    for (const auto& entry : SynthParams::uiLayout()) {
-        auto* param = apvts.getParameter (entry.id);
+    const auto& layout = SynthParams::uiLayout();
+    for (size_t i = 0; i < layout.size(); ++i) {
+        const auto& entry = layout[i];
+        auto* param = dynamic_cast<juce::RangedAudioParameter*> (apvts.getParameter (entry.id));
         if (param == nullptr) continue;
-        const float value = apvts.getRawParameterValue (entry.id)->load();
+        const float aValue = apvts.getRawParameterValue (entry.id)->load();
+        const float aNorm = param->getValue();
+        const bool inB = scene != nullptr && scene->has (i);
+        const float bValue = inB ? scene->get (i) : aValue;
+        const float bNorm = inB ? param->convertTo0to1 (bValue) : aNorm;
+        const float value = editingB ? bValue : aValue;
+
         auto* p = new juce::DynamicObject();
         p->setProperty ("id", entry.id);
         p->setProperty ("group", entry.group);
         p->setProperty ("label", entry.label);
-        p->setProperty ("norm", param->getValue());
+        p->setProperty ("norm", editingB ? bNorm : aNorm);
         p->setProperty ("def", param->getDefaultValue());
-        p->setProperty ("value", value);
+        if (inB) {
+            p->setProperty ("a", aNorm);
+            p->setProperty ("b", bNorm);
+        }
         if (auto* choice = dynamic_cast<juce::AudioParameterChoice*> (param)) {
             juce::Array<juce::var> choices;
             for (const auto& c : choice->choices) choices.add (c);
+            const int index = juce::jlimit (0, choice->choices.size() - 1, (int) std::lround (value));
             p->setProperty ("choices", choices);
-            p->setProperty ("text", choice->getCurrentChoiceName());
+            p->setProperty ("value", index);
+            p->setProperty ("text", choice->choices[index]);
         } else {
+            p->setProperty ("value", value);
             p->setProperty ("text", SynthParams::formatValue (entry.unit, value));
         }
         params.add (juce::var (p));
     }
     synth->setProperty ("params", params);
+
+    auto* sceneState = new juce::DynamicObject();
+    sceneState->setProperty ("pos", scenePos);
+    sceneState->setProperty ("editing", editingB ? "B" : "A");
+    sceneState->setProperty ("changes", scene != nullptr ? scene->changes() : 0);
+    synth->setProperty ("scene", juce::var (sceneState));
 
     juce::Array<juce::var> patches;
     juce::String patch;
@@ -360,17 +386,28 @@ void UiBridge::loadSynthPatch (const juce::String& name) {
 void UiBridge::setSynthParam (const juce::var& payload) {
     if (!processor.hasSynth()) return;
     const auto id = payload["id"].toString();
-    const bool known = id == SynthParams::ID::ON
-                       || std::any_of (SynthParams::uiLayout().begin(), SynthParams::uiLayout().end(),
-                                       [&] (const auto& e) { return e.id == id; });
-    auto* param = known ? processor.getAPVTS().getParameter (id) : nullptr;
+    const int layoutIndex = SynthScene::indexOf (id);
+    const bool known = id == SynthParams::ID::ON || id == SynthParams::ID::SCENE || layoutIndex >= 0;
+    auto* param = known ? dynamic_cast<juce::RangedAudioParameter*> (processor.getAPVTS().getParameter (id)) : nullptr;
     if (param == nullptr) return;
 
     // `norm` (0..1, for sliders) or `value` (real units: a choice index, octave, on/off)
-    const float norm = payload.hasProperty ("norm")
+    const float norm = juce::jlimit (0.0f, 1.0f, payload.hasProperty ("norm")
                            ? static_cast<float> (static_cast<double> (payload["norm"]))
-                           : param->convertTo0to1 (static_cast<float> (static_cast<double> (payload["value"])));
-    param->setValueNotifyingHost (juce::jlimit (0.0f, 1.0f, norm));
+                           : param->convertTo0to1 (static_cast<float> (static_cast<double> (payload["value"]))));
+
+    // While editing B, a synth setting changes scene B only (back to "same as A" when it ends up
+    // where A is).
+    auto* scene = processor.getSynthScene();
+    if (scene != nullptr && processor.isEditingSceneB() && layoutIndex >= 0) {
+        const float value = param->convertFrom0to1 (norm);
+        const float aValue = processor.getAPVTS().getRawParameterValue (id)->load();
+        if (std::abs (value - aValue) <= 1.0e-6f * juce::jmax (1.0f, std::abs (aValue))) scene->reset ((size_t) layoutIndex);
+        else scene->set ((size_t) layoutIndex, value);
+        dirty = true;
+        return;
+    }
+    param->setValueNotifyingHost (norm);
 }
 
 //==============================================================================
@@ -494,6 +531,19 @@ void UiBridge::handleAction (const juce::String& action, const juce::var& payloa
             dirty = true;
         } else if (patches != nullptr) {
             toast ("Could not save that patch");
+        }
+    }
+    else if (action == "editSynthScene") {
+        processor.setEditingSceneB (payload["scene"].toString() == "B");
+    }
+    else if (action == "clearSynthSceneValue") {
+        const int index = SynthScene::indexOf (payload["id"].toString());
+        if (auto* scene = processor.getSynthScene(); scene != nullptr && index >= 0) scene->reset ((size_t) index);
+    }
+    else if (action == "clearSynthSceneB") {
+        if (auto* scene = processor.getSynthScene()) {
+            scene->clear();
+            dirty = true;
         }
     }
     else if (action == "loadSynthPatch") {

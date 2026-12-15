@@ -54,6 +54,11 @@
           <button id="patch-next" class="icon-btn" data-icon="chevR" aria-label="Next synth patch"></button>
         </div>
         <div id="synth-tabs" class="seg synth-tabs" role="tablist" aria-label="Synth page"><button data-t="osc">Osc</button><button data-t="shape">Filter &amp; Amp</button><button data-t="fx">FX</button><button data-t="mod">Mod</button></div>
+          <div id="scene" class="scene" role="group" aria-label="Scene slider">
+            <span id="scene-a" class="scene-end scene-label" aria-hidden="true">A</span>
+            <div id="scene-track" class="scene-track" role="slider" tabindex="0" aria-label="Scene"><div class="scene-thumb"></div></div>
+            <button id="scene-b" class="chip scene-end" aria-label="Capture scene B (hold to clear it)" aria-pressed="false">B</button>
+          </div>
         <div class="bar-spacer"></div>
         <div id="synth-mode" class="seg" role="group" aria-label="Voice mode"></div>
       </div>

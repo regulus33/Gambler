@@ -44,7 +44,14 @@ public:
      * turning it off clears every voice and effect tail.
      */
     void process (const SynthParams::SynthSettings& settings, juce::AudioBuffer<float>& buffer,
-                  const juce::MidiBuffer& midi) noexcept;
+                  const juce::MidiBuffer& midi) noexcept {
+        process (settings, nullptr, buffer, midi);
+    }
+
+    // With the scene slider: `a` is scene A, `b` scene B (null when B is the same as A), mixed
+    // at a.scene (and wherever an LFO on the slider moves it).
+    void process (const SynthParams::SynthSettings& a, const SynthParams::SynthSettings* b,
+                  juce::AudioBuffer<float>& buffer, const juce::MidiBuffer& midi) noexcept;
 
     // Exposed for tests.
     const SynthParams::SynthSettings& lastModulatedSettings() const noexcept { return modulated; }
@@ -55,7 +62,7 @@ public:
 
 private:
     // Renders one 12-sample block into fifoL/fifoR at `offset`.
-    void renderInternal (const SynthParams::SynthSettings& s, int offset) noexcept;
+    void renderInternal (int offset) noexcept;
     void addToOutput (juce::AudioBuffer<float>& buffer, int start, const float* l, const float* r, int count) noexcept;
     void handle (const juce::MidiMessage& m) noexcept;
     SynthVoice* voiceForNewNote() noexcept;
@@ -64,6 +71,9 @@ private:
     std::unique_ptr<SynthFx> fx;
     SynthMod modulation;
     SynthParams::SynthSettings modulated; // this engine block's settings, after the LFOs
+    SynthParams::SynthSettings base;      // this device block's scenes mixed at the slider
+    const SynthParams::SynthSettings* sceneA = nullptr; // during process() only
+    const SynthParams::SynthSettings* sceneB = nullptr;
     bool wasOn = false;
     SynthParams::Mode mode = SynthParams::Mode::Mono;
     juce::uint32 noteCounter = 0;

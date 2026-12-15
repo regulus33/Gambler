@@ -11,6 +11,7 @@
 #include "backend/SequenceState.h"
 #include "data/Params.h"
 #include "synth/SynthEngine.h"
+#include "synth/SynthScene.h"
 #include <juce_audio_basics/juce_audio_basics.h>
 #include <juce_audio_devices/juce_audio_devices.h>
 #include <juce_audio_processors/juce_audio_processors.h>
@@ -188,6 +189,11 @@ public:
     // Every synth setting except on/off, as a <SynthPatch>; and applying one (message thread).
     std::unique_ptr<juce::XmlElement> getSynthPatchXml() const;
     void applySynthPatch (const juce::XmlElement& patch);
+    // Scene B of the synth's A/B scene slider (null where there's no synth).
+    SynthScene* getSynthScene() noexcept { return synthScene.get(); }
+    // Which scene the synth page's knobs show and change: the UI picks it, apart from the slider.
+    bool isEditingSceneB() const noexcept { return editingSceneB.load(); }
+    void setEditingSceneB (bool b) noexcept { editingSceneB.store (b); }
 
     // MIDI learn registry
     MidiLearnRegistry& getMidiLearnRegistry() noexcept { return midiLearnRegistry; }
@@ -250,7 +256,9 @@ private:
     // Built-in synth (standalone only, else null) and its parameters
     std::unique_ptr<SynthEngine> synth;
     std::unique_ptr<SynthParams::Reader> synthParams;
-    SynthParams::SynthSettings synthSettings;
+    SynthParams::SynthSettings synthSettings, synthSettingsB; // scene A and scene B, read each block
+    std::unique_ptr<SynthScene> synthScene;                    // scene B's differences (standalone only)
+    std::atomic<bool> editingSceneB { false };
 
     // APVTS-backed state accessor (thread-safe)
     std::unique_ptr<SequenceState> sequenceState;

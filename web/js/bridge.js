@@ -22,7 +22,10 @@
 //     synth       null where there's no built-in synth (the plugin formats), else
 //                 { on, patch (name of the loaded synth patch, or ''), patches[] names,
 //                   params[] { id, group, label, norm 0..1, def (default norm), value (real units), text, choices[]? },
-//                   modTargets[] { id, label }: what a mod row can move (row target value n = modTargets[n - 1]) }
+//                   modTargets[] { id, label }: what a mod row can move (row target value n = modTargets[n - 1]),
+//                   scene { pos 0..1 (the A/B slider), editing 'A'|'B' (the scene the knobs show and setSynthParam
+//                   changes; picked with editSynthScene, apart from the slider), changes (how many settings B changes) } }
+//                 A param scene B changes also has a, b: each scene's norm.
 //   tick   { step, sub, note }  once per sequencer step (note -1: a rest, or the step's chance said no)
 //   noteOff  the sounding note ended (clears the key highlight)
 //   toast  string
@@ -45,10 +48,14 @@
 //   learnToggle  learnSelect {id}  learnClear {id}
 //   exportMidi
 //   setSynthParam {id, norm} or {id, value}   norm 0..1 (sliders); value in real units (a choice index,
-//                                    an octave, synth_on 0/1). Ids come from state.synth.params, plus synth_on
+//                                    an octave, synth_on 0/1). Ids come from state.synth.params, plus synth_on and scene_pos.
+//                                    While editing B a synth setting changes scene B only.
+//   editSynthScene {scene}           'B': capture into scene B (the knobs show and change B); 'A': stop (the slider stays put)
+//   clearSynthSceneValue {id}        that setting back to "the same as A" in scene B
+//   clearSynthSceneB                 scene B back to "the same as A"
 //   saveSynthPatch {name}  loadSynthPatch {name}  deleteSynthPatch {name}  cycleSynthPatch {dir}
-//                                    the synth's sound on its own (every synth param but synth_on),
-//                                    separate from the sequence presets
+//                                    the synth's sound on its own (every synth param but synth_on, and
+//                                    scene B; not the slider), separate from the sequence presets
 //   reportBug                       opens a pre-filled GitHub issue (an AUv3 copies the link and toasts instead)
 //   midiChord {notes}               mock engine only: stands in for a chord held on MIDI input
 // -------------------------------------------------------------------------

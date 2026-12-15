@@ -356,34 +356,48 @@
       '<svg viewBox="0 0 100 100" role="slider" tabindex="0">' +
       '<path class="knob-track" d="' + arcPath(42, KNOB_A0, KNOB_A1) + '"/>' +
       '<path class="knob-value"/>' +
+      '<path class="knob-scene"/><circle class="knob-now" r="4"/>' +
       '<circle class="knob-cap" cx="50" cy="50" r="29"/>' +
       '<line class="knob-tick" x1="50" y1="50" x2="50" y2="25"/></svg>' +
       '<b class="ctl-value"></b>';
     $('.ctl-label', root).textContent = SYNTH_LABELS[p.id] || p.label;
     const svg = $('svg', root), valueArc = $('.knob-value', root), tick = $('.knob-tick', root), text = $('.ctl-value', root);
+    const sceneArc = $('.knob-scene', root), now = $('.knob-now', root);
     svg.setAttribute('aria-label', p.group + ' ' + (SYNTH_LABELS[p.id] || p.label));
     const bipolar = BIPOLAR.has(p.id);
-    let local = null; // value shown while dragging, ahead of the engine's echo
+    // The knob itself (arc and pointer) is always scene A's value. Scene B is the thin outer arc from
+    // A's value to B's; while capturing B, turning the knob moves that arc's B end, not the knob.
+    let local = null; // the value being set while dragging, ahead of the engine's echo
     let last = p;
-    const show = (norm, label) => {
-      const deg = KNOB_A0 + norm * (KNOB_A1 - KNOB_A0);
-      valueArc.setAttribute('d', arcPath(42, bipolar ? 0 : KNOB_A0, deg));
-      const [x, y] = polar(25, deg);
+    const deg = (n) => KNOB_A0 + n * (KNOB_A1 - KNOB_A0);
+    const aNorm = () => (local != null && !capturingB() ? local : (last.a != null ? last.a : last.norm));
+    const bNorm = () => (local != null && capturingB() ? local : last.b);
+    const draw = () => {
+      const a = aNorm(), b = bNorm();
+      valueArc.setAttribute('d', arcPath(42, bipolar ? 0 : KNOB_A0, deg(a)));
+      const [x, y] = polar(25, deg(a));
       tick.setAttribute('x2', x.toFixed(2));
       tick.setAttribute('y2', y.toFixed(2));
-      text.textContent = label;
-      svg.setAttribute('aria-valuetext', label);
+      text.textContent = last.text; // the value of the scene being edited
+      svg.setAttribute('aria-valuetext', last.text);
+      sceneArc.setAttribute('d', b != null && Math.abs(b - a) > 1e-4 ? arcPath(49, deg(a), deg(b)) : '');
+      marker();
     };
     const set = (norm) => {
       local = clamp(norm, 0, 1);
-      show(local, last.text);
+      draw();
       send('setSynthParam', { id: p.id, norm: local });
     };
     let drag = null, lastTap = 0;
     svg.addEventListener('pointerdown', (e) => {
       e.preventDefault();
       const now = Date.now();
-      if (now - lastTap < 300 && last.def != null) { lastTap = 0; set(last.def); local = null; return; } // double tap: default
+      if (now - lastTap < 300) { // double tap: out of scene B while capturing it, else the default
+        lastTap = 0;
+        if (capturingB()) { if (last.b != null) send('clearSynthSceneValue', { id: p.id }); }
+        else if (last.def != null) { set(last.def); local = null; }
+        return;
+      }
       lastTap = now;
       svg.setPointerCapture(e.pointerId);
       drag = { y: e.clientY, x: e.clientX, norm: last.norm };
@@ -402,7 +416,21 @@
       const step = { ArrowUp: 0.01, ArrowRight: 0.01, ArrowDown: -0.01, ArrowLeft: -0.01 }[e.key];
       if (step) { e.preventDefault(); set(last.norm + step * (e.shiftKey ? 0.1 : 1)); local = null; }
     });
-    return { root, update: (q) => { last = q; if (local == null) show(q.norm, q.text); else text.textContent = q.text; } };
+    // where the slider has it now: a dot on the scene arc, between A's value and B's
+    function marker() {
+      const a = aNorm(), b = bNorm();
+      const on = b != null && Math.abs(b - a) > 1e-4;
+      now.style.display = on ? '' : 'none';
+      if (!on) return;
+      const [x, y] = polar(49, deg(a + (b - a) * scenePos()));
+      now.setAttribute('cx', x.toFixed(2));
+      now.setAttribute('cy', y.toFixed(2));
+    }
+    return {
+      root,
+      marker,
+      update: (q) => { last = q; draw(); },
+    };
   }
 
   // Choices: a stepper (several values in order), or a stack of buttons (two or three).
@@ -420,7 +448,7 @@
       const value = count ? clamp(last.value + +b.dataset.d, 0, count - 1) : last.value + +b.dataset.d;
       send('setSynthParam', { id: p.id, value });
     });
-    return { update: (q) => { last = q; $('.ctl-value', root).textContent = q.text; } };
+    return { root, update: (q) => { last = q; $('.ctl-value', root).textContent = q.text; } };
   }
 
   function makeToggle(p, parent) {
@@ -433,7 +461,7 @@
       b.addEventListener('click', () => send('setSynthParam', { id: p.id, value: i }));
       return b;
     });
-    return { update: (q) => buttons.forEach((b, i) => b.classList.toggle('is-on', i === q.value)) };
+    return { root, update: (q) => buttons.forEach((b, i) => b.classList.toggle('is-on', i === q.value)) };
   }
 
   function makeModel(p, parent) {
@@ -453,7 +481,7 @@
         });
       });
     }));
-    return { update: (q) => { last = q; $('b', btn).textContent = q.text; btn.setAttribute('aria-label', q.group + ' model: ' + q.text); } };
+    return { root, update: (q) => { last = q; $('b', btn).textContent = q.text; btn.setAttribute('aria-label', q.group + ' model: ' + q.text); } };
   }
 
   // An LFO's shape as a small picture: tap it for the next shape (Shift: the previous one).
@@ -555,7 +583,7 @@
       const groups = new Map();
       (S.synth.modTargets || []).forEach((t, i) => {
         const p = synthById[t.id];
-        const group = p ? p.group : '';
+        const group = p ? p.group : 'Scene';
         if (!groups.has(group)) groups.set(group, []);
         groups.get(group).push([i + 1, p ? (SYNTH_LABELS[t.id] || p.label) : t.label]);
       });
@@ -676,6 +704,7 @@
     $('#synth-on').setAttribute('aria-pressed', synth.on ? 'true' : 'false');
     $('#synth').classList.toggle('is-off', !synth.on);
     $('#patch-label').textContent = synth.patch || 'Patches';
+    drawScene(synth.scene || { pos: 0, editing: 'A', changes: 0 });
     $$('#synth-tabs button').forEach((b) => b.classList.toggle('is-on', b.dataset.t === ui.synthTab));
     $$('.synth-page').forEach((pg) => { pg.hidden = pg.dataset.tab !== ui.synthTab; });
     $$('.synth-card').forEach((c) => c.style.setProperty('--c', S.colours[+c.dataset.pc]));
@@ -690,6 +719,7 @@
     }
     Object.entries(synthCtl).forEach(([id, ctl]) => {
       if (!ctl.root) return;
+      ctl.root.classList.toggle('in-b', !!byId[id] && byId[id].b != null);
       ctl.root.classList.toggle('is-mod', !!modulated[id]);
       if (modulated[id]) ctl.root.style.setProperty('--mc', 'var(--lfo' + modulated[id] + ')');
     });
@@ -708,6 +738,70 @@
   });
   $('#patch-prev').addEventListener('click', () => send('cycleSynthPatch', { dir: -1 }));
   $('#patch-next').addEventListener('click', () => send('cycleSynthPatch', { dir: 1 }));
+
+  // The A/B scene slider: drag between the scenes. A is the knobs as they are; tap B to capture into
+  // scene B (knobs show and set B values) and tap it again to stop. Hold B to clear scene B.
+  let sceneLocal = null; // position while dragging, ahead of the engine's echo
+  const capturingB = () => !!(S.synth && S.synth.scene && S.synth.scene.editing === 'B');
+  const scenePos = () => (sceneLocal != null ? sceneLocal : (S.synth && S.synth.scene ? S.synth.scene.pos : 0));
+  function drawScene(scene) {
+    const pos = scenePos();
+    const track = $('#scene-track');
+    track.style.setProperty('--pos', pos);
+    track.setAttribute('aria-valuetext', Math.round(pos * 100) + '% to B');
+    const editingB = scene.editing === 'B';
+    $('#scene-b').classList.toggle('is-on', editingB);
+    $('#scene-b').setAttribute('aria-pressed', editingB ? 'true' : 'false');
+    $('#scene-b').dataset.changes = scene.changes || '';
+    $('#synth').classList.toggle('editing-b', editingB);
+  }
+  const setScene = (pos) => {
+    sceneLocal = clamp(pos, 0, 1);
+    drawScene(S.synth.scene || {});
+    Object.values(synthCtl).forEach((c) => c.marker && c.marker());
+    send('setSynthParam', { id: 'scene_pos', norm: sceneLocal });
+  };
+  (() => {
+    const b = $('#scene-b');
+    let timer = null, held = false;
+    const cancel = () => { clearTimeout(timer); timer = null; };
+    b.addEventListener('pointerdown', () => {
+      held = false;
+      cancel();
+      timer = setTimeout(() => { // a hold: clear scene B, after a confirmation
+        timer = null;
+        held = true;
+        const changes = (S.synth.scene || {}).changes || 0;
+        openPopover(b, (root) => {
+          if (!changes) { root.appendChild(el('div', 'menu-empty', 'Scene B is the same as A.')); return; }
+          root.appendChild(menuItem('close', 'Clear scene B (' + changes + ' changed)', () => { closePopover(); send('clearSynthSceneB'); }));
+          root.appendChild(menuItem(null, 'Cancel', closePopover));
+        });
+      }, 700);
+    });
+    b.addEventListener('pointerup', cancel);
+    b.addEventListener('pointerleave', cancel);
+    b.addEventListener('pointercancel', cancel);
+    b.addEventListener('contextmenu', (e) => e.preventDefault());
+    b.addEventListener('click', () => {
+      if (held) { held = false; return; } // the hold opened the menu; not a toggle
+      send('editSynthScene', { scene: capturingB() ? 'A' : 'B' });
+    });
+  })();
+  (() => {
+    const track = $('#scene-track');
+    let dragging = false;
+    const at = (e) => { const r = track.getBoundingClientRect(); return (e.clientX - r.left) / Math.max(1, r.width); };
+    track.addEventListener('pointerdown', (e) => { e.preventDefault(); dragging = true; track.setPointerCapture(e.pointerId); setScene(at(e)); });
+    track.addEventListener('pointermove', (e) => { if (dragging) setScene(at(e)); });
+    const end = () => { dragging = false; sceneLocal = null; };
+    track.addEventListener('pointerup', end);
+    track.addEventListener('pointercancel', end);
+    track.addEventListener('keydown', (e) => {
+      const step = { ArrowRight: 0.05, ArrowUp: 0.05, ArrowLeft: -0.05, ArrowDown: -0.05 }[e.key];
+      if (step) { e.preventDefault(); setScene((S.synth.scene ? S.synth.scene.pos : 0) + step); sceneLocal = null; }
+    });
+  })();
 
   // The range strip shows all 128 MIDI notes as keys; note n fills [n/128, (n+1)/128) of the width.
   const notePct = (n) => (n / 128) * 100 + '%';
@@ -1564,6 +1658,10 @@
         item.appendChild(del);
         root.appendChild(item);
       });
+      if (synth.scene && synth.scene.changes) {
+        root.appendChild(el('div', 'menu-sep'));
+        root.appendChild(menuItem(null, 'Clear scene B (' + synth.scene.changes + ' changed)', () => { closePopover(); send('clearSynthSceneB'); }));
+      }
       root.appendChild(el('div', 'menu-sep'));
       const row = el('form', 'menu-row', '<input type="text" maxlength="40" placeholder="Patch name" aria-label="Patch name" autocomplete="off"><button class="chip solid" type="submit">Save</button>');
       $('input', row).value = synth.patch;

@@ -37,10 +37,19 @@ public:
         retrigger = false;
     }
 
-    // Once per engine block: advances the LFOs and writes the modulated settings into `out`.
+    // Once per engine block, without scenes: advances the LFOs and writes the modulated settings into `out`.
     void process (const SynthParams::SynthSettings& in, SynthParams::SynthSettings& out) noexcept {
-        out = in;
+        process (in, nullptr, in, out);
+    }
 
+    /**
+     * With scenes: `a` and `b` are scene A and B (b null when B is A), `base` is them mixed at the
+     * slider's position. The LFOs and rows run from `base`; a row on the slider moves it and
+     * the mix is redone at the moved position; the other rows then move what that gives.
+     */
+    void process (const SynthParams::SynthSettings& a, const SynthParams::SynthSettings* b,
+                  const SynthParams::SynthSettings& base, SynthParams::SynthSettings& out) noexcept {
+        const auto& in = base;
         const bool startedPlaying = in.playing && !wasPlaying;
         wasPlaying = in.playing;
 
@@ -71,10 +80,17 @@ public:
             if (row.source <= 0 || row.target <= 0 || row.target > (int) targets.size()) continue;
             offset[(size_t) row.target - 1] += value[(size_t) row.source - 1] * row.amount;
         }
+
+        const size_t scene = sceneTarget();
+        const float pos = juce::jlimit (0.0f, 1.0f, in.scene + offset[scene]);
+        if (b != nullptr && offset[scene] != 0.0f) SynthParams::morph (a, *b, pos, out);
+        else out = in;
+        out.scene = pos;
+
         for (size_t t = 0; t < targets.size(); ++t) {
-            if (offset[t] == 0.0f) continue;
+            if (offset[t] == 0.0f || t == scene) continue;
             const auto& target = targets[t];
-            const float norm = target.range.convertTo0to1 (juce::jlimit (target.range.start, target.range.end, target.get (in)));
+            const float norm = target.range.convertTo0to1 (juce::jlimit (target.range.start, target.range.end, target.get (out)));
             target.set (out, target.range.convertFrom0to1 (juce::jlimit (0.0f, 1.0f, norm + offset[t])));
         }
     }
@@ -90,6 +106,16 @@ public:
     }
 
 private:
+    static size_t sceneTarget() noexcept {
+        static const size_t index = [] {
+            const auto& t = SynthParams::modTargets();
+            for (size_t i = 0; i < t.size(); ++i)
+                if (t[i].id == SynthParams::ID::SCENE) return i;
+            return t.size();
+        }();
+        return index;
+    }
+
     struct Lfo {
         double phase = 0.0;
         float out = 0.0f;

@@ -32,6 +32,7 @@ PluginProcessor::PluginProcessor()
         synth = std::make_unique<SynthEngine>();
         synthParams = std::make_unique<SynthParams::Reader> (apvts);
         synthPatches = std::make_unique<PresetManager> (PresetManager::getSynthPatchesDirectory());
+        synthScene = std::make_unique<SynthScene>();
     }
 
     // Initialize APVTS-backed state accessor (with InternalState for non-MIDI-mappable params)
@@ -238,7 +239,9 @@ void PluginProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Midi
         const double dawBpm = computeCurrentDawBpm(); // 0 unless synced to a host that reports one
         synthSettings.bpm = dawBpm > 0.0 ? dawBpm : clock.getBpm();
         synthSettings.playing = sequencerState.load() == PlaybackState::Playing;
-        synth->process (synthSettings, buffer, midiMessages);
+        const bool hasSceneB = synthScene->changes() > 0;
+        if (hasSceneB) synthParams->readB (synthSettingsB, *synthScene);
+        synth->process (synthSettings, hasSceneB ? &synthSettingsB : nullptr, buffer, midiMessages);
     }
 }
 
@@ -425,6 +428,9 @@ void PluginProcessor::getStateInformation (juce::MemoryBlock& destData) {
     // Save MIDI Learn Mappings
     rootXml->addChildElement (midiLearnRegistry.toXml().release());
 
+    // The synth's scene B (its scene A is in the APVTS)
+    if (synthScene) rootXml->addChildElement (synthScene->toXml ("SynthSceneB").release());
+
     // Convert to binary and save
     copyXmlToBinary (*rootXml, destData);
 
@@ -481,6 +487,11 @@ void PluginProcessor::setStateInformation (const void* data, int sizeInBytes) {
             if (auto* midiLearnXml = rootXml->getChildByName ("MidiLearnMappings")) {
                 midiLearnRegistry.fromXml (*midiLearnXml);
                 DBG ("  - MIDI Learn Mappings loaded");
+            }
+
+            if (synthScene) {
+                if (auto* sceneXml = rootXml->getChildByName ("SynthSceneB")) synthScene->fromXml (*sceneXml);
+                else synthScene->clear();
             }
 
             // Backward compatibility: Load from old "UserPreferences" or "Settings" element
@@ -997,6 +1008,21 @@ std::unique_ptr<juce::XmlElement> PluginProcessor::getStateAsXml() {
     return rootXml;
 }
 
+// A mod row's target is stored by position; patches also store its ID, so they survive targets
+// being added.
+static void addTargetId (juce::XmlElement& p) {
+    const int target = (int) std::lround (p.getDoubleAttribute ("value"));
+    if (p.getStringAttribute ("id").endsWith ("_target") && target > 0 && target <= (int) SynthParams::modTargets().size())
+        p.setAttribute ("targetId", SynthParams::modTargets()[(size_t) target - 1].id);
+}
+static void resolveTargetId (juce::XmlElement& p) {
+    const auto targetId = p.getStringAttribute ("targetId");
+    if (targetId.isEmpty()) return;
+    const auto& targets = SynthParams::modTargets();
+    const auto found = std::find_if (targets.begin(), targets.end(), [&] (const auto& t) { return t.id == targetId; });
+    p.setAttribute ("value", found == targets.end() ? 0 : (int) std::distance (targets.begin(), found) + 1);
+}
+
 std::unique_ptr<juce::XmlElement> PluginProcessor::getSynthPatchXml() const {
     auto patch = std::make_unique<juce::XmlElement> ("SynthPatch");
     patch->setAttribute ("version", 1);
@@ -1005,11 +1031,13 @@ std::unique_ptr<juce::XmlElement> PluginProcessor::getSynthPatchXml() const {
             auto* p = patch->createNewChildElement ("Param");
             p->setAttribute ("id", entry.id);
             p->setAttribute ("value", (double) value->load());
-            // a mod row's target also by ID, so the patch survives targets being added
-            const int target = (int) std::lround (value->load());
-            if (entry.id.endsWith ("_target") && target > 0 && target <= (int) SynthParams::modTargets().size())
-                p->setAttribute ("targetId", SynthParams::modTargets()[(size_t) target - 1].id);
+            addTargetId (*p);
         }
+    }
+    if (synthScene) {
+        auto sceneB = synthScene->toXml ("SceneB");
+        for (auto* p : sceneB->getChildIterator()) addTargetId (*p);
+        patch->addChildElement (sceneB.release());
     }
     return patch;
 }
@@ -1021,13 +1049,19 @@ void PluginProcessor::applySynthPatch (const juce::XmlElement& patch) {
         auto* saved = patch.getChildByAttribute ("id", entry.id);
         auto* param = dynamic_cast<juce::RangedAudioParameter*> (apvts.getParameter (entry.id));
         if (saved == nullptr || param == nullptr) continue;
-        float value = (float) saved->getDoubleAttribute ("value");
-        if (const auto targetId = saved->getStringAttribute ("targetId"); targetId.isNotEmpty()) {
-            const auto& targets = SynthParams::modTargets();
-            const auto found = std::find_if (targets.begin(), targets.end(), [&] (const auto& t) { return t.id == targetId; });
-            value = found == targets.end() ? 0.0f : (float) (std::distance (targets.begin(), found) + 1);
+        juce::XmlElement copy (*saved);
+        resolveTargetId (copy);
+        param->setValueNotifyingHost (param->convertTo0to1 ((float) copy.getDoubleAttribute ("value")));
+    }
+    // scene B: what the patch's B changes, or nothing (patches from before scenes)
+    if (synthScene) {
+        if (auto* sceneB = patch.getChildByName ("SceneB")) {
+            juce::XmlElement copy (*sceneB);
+            for (auto* p : copy.getChildIterator()) resolveTargetId (*p);
+            synthScene->fromXml (copy);
+        } else {
+            synthScene->clear();
         }
-        param->setValueNotifyingHost (param->convertTo0to1 (value));
     }
 }
 
@@ -1051,6 +1085,7 @@ void PluginProcessor::loadStateFromXml (const juce::XmlElement& xml) {
             }
         };
         keep (SynthParams::ID::ON);
+        keep (SynthParams::ID::SCENE);
         for (const auto& entry : SynthParams::uiLayout()) keep (entry.id);
         apvts.replaceState (tree);
         scaleBeforeChordSaved = false; // the loaded scale is the one to keep

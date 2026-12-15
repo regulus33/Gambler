@@ -1047,3 +1047,177 @@ TEST_CASE ("Synth patches keep their mod targets when targets are added", "[synt
     app.applySynthPatch (*patch);
     REQUIRE (apvts.getRawParameterValue (SynthParams::ID::mod (0, "target"))->load() == (float) cutoff);
 }
+
+//==============================================================================
+// A/B scene slider
+
+TEST_CASE ("Scenes glide continuous settings and switch the rest halfway", "[synth][scene]") {
+    auto a = plainSettings();
+    auto b = a;
+    a.cutoff = 200.0f;
+    b.cutoff = 5000.0f;
+    a.osc[0].timbre = 0.2f;
+    b.osc[0].timbre = 0.6f;
+    b.osc[0].model = 3;
+    b.fx.reverbType = SynthParams::ReverbType::Abyss;
+    b.mod[0].amount = -0.5f;
+    a.scene = 0.25f; // only A's slider counts
+
+    SynthSettings out;
+    SynthParams::morph (a, b, 0.0f, out);
+    REQUIRE (out.cutoff == 200.0f);
+    REQUIRE (out.osc[0].model == a.osc[0].model);
+
+    SynthParams::morph (a, b, 0.25f, out);
+    REQUIRE (out.osc[0].timbre == Catch::Approx (0.3f));
+    REQUIRE (out.cutoff > 200.0f);
+    REQUIRE (out.cutoff < 5000.0f);
+    REQUIRE (out.osc[0].model == a.osc[0].model);
+    REQUIRE (out.fx.reverbType == SynthParams::ReverbType::Drift);
+    REQUIRE (out.mod[0].amount == Catch::Approx (0.5f - 0.25f * 1.0f)); // 0.5 -> -0.5, a quarter of the way
+    REQUIRE (out.scene == 0.25f);
+
+    SynthParams::morph (a, b, 0.5f, out);
+    REQUIRE (out.osc[0].model == 3);
+    REQUIRE (out.fx.reverbType == SynthParams::ReverbType::Abyss);
+
+    SynthParams::morph (a, b, 1.0f, out);
+    REQUIRE (out.cutoff == Catch::Approx (5000.0f).margin (0.5f));
+    REQUIRE (out.osc[0].timbre == Catch::Approx (0.6f));
+}
+
+TEST_CASE ("The engine plays the scenes mixed at the slider, and an LFO can move the slider", "[synth][scene]") {
+    SynthEngine engine;
+    engine.prepare (48000.0, 480);
+    auto a = plainSettings();
+    auto b = a;
+    a.cutoff = 300.0f;
+    b.cutoff = 3000.0f;
+    juce::AudioBuffer<float> buffer (2, 480);
+    auto run = [&] (const SynthSettings& sa, const SynthSettings* sb) { buffer.clear(); engine.process (sa, sb, buffer, {}); };
+
+    a.scene = 0.0f;
+    run (a, &b);
+    REQUIRE (engine.lastModulatedSettings().cutoff == Catch::Approx (300.0f).margin (0.5f));
+    a.scene = 1.0f;
+    run (a, &b);
+    REQUIRE (engine.lastModulatedSettings().cutoff == Catch::Approx (3000.0f).margin (0.5f));
+    run (a, nullptr); // no scene B: A as it is
+    REQUIRE (engine.lastModulatedSettings().cutoff == Catch::Approx (300.0f).margin (0.5f));
+
+    SECTION ("an LFO on the slider sweeps between the scenes") {
+        a.scene = 0.5f;
+        a.lfo[0].synced = false;
+        a.lfo[0].hz = 1.0f;
+        a.mod[0] = { 1, targetIndex ("scene_pos"), 0.5f };
+        b.lfo = a.lfo;
+        b.mod = a.mod;
+        float lo = 1.0e9f, hi = 0.0f;
+        for (int i = 0; i < 100; ++i) { // 1 s
+            run (a, &b);
+            lo = std::min (lo, engine.lastModulatedSettings().cutoff);
+            hi = std::max (hi, engine.lastModulatedSettings().cutoff);
+        }
+        REQUIRE (lo < 400.0f);
+        REQUIRE (hi > 2500.0f);
+    }
+}
+
+TEST_CASE ("Synth settings change scene B when the slider is nearer B", "[synth][scene][bridge]") {
+    AsStandalone standalone;
+    PluginProcessor app;
+    auto& apvts = app.getAPVTS();
+    auto& bridge = app.getUiBridge();
+    auto obj = [] (std::initializer_list<std::pair<const char*, juce::var>> fields) {
+        auto* o = new juce::DynamicObject();
+        for (const auto& [k, v] : fields) o->setProperty (k, v);
+        return juce::var (o);
+    };
+    auto setParam = [&] (const char* id, double v) { bridge.handleAction ("setSynthParam", obj ({ { "id", id }, { "value", v } })); };
+    auto param = [&] (const juce::var& synth, const juce::String& id) {
+        for (const auto& p : *synth["params"].getArray())
+            if (p["id"] == id) return p;
+        return juce::var();
+    };
+    auto& scene = *app.getSynthScene();
+    const auto cutoffIndex = (size_t) SynthScene::indexOf ("flt_cutoff");
+
+    auto edit = [&] (const char* which) { bridge.handleAction ("editSynthScene", obj ({ { "scene", which } })); };
+
+    setParam ("flt_cutoff", 400.0);          // editing A: changes A
+    REQUIRE (std::abs (apvts.getRawParameterValue ("flt_cutoff")->load() - 400.0f) < 0.5f);
+    REQUIRE (scene.changes() == 0);
+
+    setParam ("scene_pos", 1.0);             // the slider alone doesn't pick the scene the knobs edit
+    setParam ("flt_cutoff", 450.0);
+    REQUIRE (std::abs (apvts.getRawParameterValue ("flt_cutoff")->load() - 450.0f) < 0.5f);
+    REQUIRE (scene.changes() == 0);
+    setParam ("flt_cutoff", 400.0);
+
+    setParam ("scene_pos", 0.2);             // editing B with the slider anywhere
+    edit ("B");
+    setParam ("flt_cutoff", 6000.0);
+    setParam ("osc1_model", 15);
+    REQUIRE (std::abs (apvts.getRawParameterValue ("flt_cutoff")->load() - 400.0f) < 0.5f); // A untouched
+    REQUIRE (scene.changes() == 2);
+    REQUIRE (std::abs (scene.get (cutoffIndex) - 6000.0f) < 1.0f);
+
+    auto synth = bridge.buildSnapshot()["synth"];
+    REQUIRE (synth["scene"]["editing"] == "B");
+    REQUIRE ((int) synth["scene"]["changes"] == 2);
+    auto cutoff = param (synth, "flt_cutoff");
+    REQUIRE (std::abs ((float) (double) cutoff["value"] - 6000.0f) < 1.0f); // the knob shows B
+    REQUIRE ((double) cutoff["a"] < (double) cutoff["b"]);
+    REQUIRE (param (synth, "osc1_model")["text"] == "Speech");
+    REQUIRE_FALSE (param (synth, "flt_res").getDynamicObject()->hasProperty ("b")); // unchanged in B
+
+    setParam ("osc1_model", (double) apvts.getRawParameterValue ("osc1_model")->load()); // back to A's value
+    REQUIRE (scene.changes() == 1);
+    setParam ("flt_res", 0.9);
+    REQUIRE (scene.changes() == 2);
+    bridge.handleAction ("clearSynthSceneValue", obj ({ { "id", "flt_res" } })); // a double tap while capturing
+    REQUIRE (scene.changes() == 1);
+    REQUIRE_FALSE (scene.has ((size_t) SynthScene::indexOf ("flt_res")));
+
+    REQUIRE ((double) bridge.buildSnapshot()["synth"]["scene"]["pos"] == Catch::Approx (0.2));
+
+    setParam ("scene_pos", 0.3);
+    edit ("A");                              // the knobs show A again
+    synth = bridge.buildSnapshot()["synth"];
+    REQUIRE (synth["scene"]["editing"] == "A");
+    REQUIRE (std::abs ((float) (double) param (synth, "flt_cutoff")["value"] - 400.0f) < 0.5f);
+
+    SECTION ("synth patches keep scene B; older patches clear it") {
+        const juce::TemporaryFile folder;
+        app.getSynthPatches()->setDirectory (folder.getFile());
+        bridge.handleAction ("saveSynthPatch", obj ({ { "name", "Morph" } }));
+        bridge.handleAction ("clearSynthSceneB", {});
+        REQUIRE (scene.changes() == 0);
+        bridge.handleAction ("loadSynthPatch", obj ({ { "name", "Morph" } }));
+        REQUIRE (scene.changes() == 1);
+        REQUIRE (std::abs (scene.get (cutoffIndex) - 6000.0f) < 1.0f);
+
+        auto old = app.getSynthPatchXml();
+        old->deleteAllChildElementsWithTagName ("SceneB");
+        app.applySynthPatch (*old);
+        REQUIRE (scene.changes() == 0);
+    }
+
+    SECTION ("the session keeps scene B and the slider") {
+        juce::MemoryBlock saved;
+        app.getStateInformation (saved);
+        PluginProcessor reopened;
+        reopened.setStateInformation (saved.getData(), (int) saved.getSize());
+        REQUIRE (reopened.getSynthScene()->changes() == 1);
+        REQUIRE (std::abs (reopened.getSynthScene()->get (cutoffIndex) - 6000.0f) < 1.0f);
+        REQUIRE (reopened.getAPVTS().getRawParameterValue ("scene_pos")->load() == Catch::Approx (0.3f));
+    }
+
+    SECTION ("a sequence preset leaves the slider and scene B alone") {
+        auto preset = app.getStateAsXml();
+        setParam ("scene_pos", 0.9);
+        app.loadStateFromXml (*preset);
+        REQUIRE (apvts.getRawParameterValue ("scene_pos")->load() == Catch::Approx (0.9f));
+        REQUIRE (scene.changes() == 1);
+    }
+}

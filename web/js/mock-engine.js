@@ -324,14 +324,16 @@
       });
       // the engine's modTargets(): every continuous synth knob
       const modTargets = params.filter((p) => !p.choices && p.unit !== 'int' && !p.id.startsWith('lfo'))
-        .map((p) => ({ id: p.id, label: (p.group.startsWith('Osc') ? 'Osc ' + p.group.slice(-1) + ' ' : '') + p.label }));
+        .map((p) => ({ id: p.id, label: (p.group.startsWith('Osc') ? 'Osc ' + p.group.slice(-1) + ' ' : '') + p.label }))
+        .concat([{ id: 'scene_pos', label: 'Scene' }]);
       for (let n = 1; n <= 8; n++) {
         const g = 'Mod ' + n;
         add(g, 'mod' + n + '_source', 'Source', 'choice', 0, 3, 0, ['Off', 'LFO 1', 'LFO 2', 'LFO 3']);
         add(g, 'mod' + n + '_target', 'Target', 'choice', 0, modTargets.length, 0, ['None', ...modTargets.map((t) => t.label)]);
         add(g, 'mod' + n + '_amount', 'Amount', 'bipolar', -1, 1, 0.5);
       }
-      return { on: false, params, modTargets, patch: '', patches: {} }; // patches: name -> { id: value }
+      // scene: the A/B slider; sceneB: id -> value where scene B differs from A
+      return { on: false, params, modTargets, patch: '', patches: {}, scene: 0, editing: 'A', sceneB: {} }; // patches: name -> { id: value }
     })();
 
     function synthSnapshot() {
@@ -340,13 +342,20 @@
         patch: synth.patch,
         patches: Object.keys(synth.patches).sort((a, b) => a.localeCompare(b)),
         modTargets: synth.modTargets,
-        params: synth.params.map((p) => ({
-          id: p.id, group: p.group, label: p.label, value: p.value,
-          norm: (p.value - p.min) / (p.max - p.min),
-          def: (p.def - p.min) / (p.max - p.min),
-          text: p.choices ? p.choices[p.value] : synthFormat[p.unit](p.value),
-          ...(p.choices ? { choices: p.choices } : {}),
-        })),
+        scene: { pos: synth.scene, editing: synth.editing, changes: Object.keys(synth.sceneB).length },
+        params: synth.params.map((p) => {
+          const norm = (v) => (v - p.min) / (p.max - p.min);
+          const inB = p.id in synth.sceneB;
+          const value = synth.editing === 'B' && inB ? synth.sceneB[p.id] : p.value;
+          return {
+            id: p.id, group: p.group, label: p.label, value,
+            norm: norm(value),
+            def: norm(p.def),
+            text: p.choices ? p.choices[value] : synthFormat[p.unit](value),
+            ...(p.choices ? { choices: p.choices } : {}),
+            ...(inB ? { a: norm(p.value), b: norm(synth.sceneB[p.id]) } : {}),
+          };
+        }),
       };
     }
     const synthFormat = {
@@ -643,14 +652,29 @@
       },
       setSynthParam({ id, norm, value }) {
         if (id === 'synth_on') { synth.on = !!value; return; }
+        if (id === 'scene_pos') { synth.scene = Math.min(1, Math.max(0, norm !== undefined ? norm : value)); return; }
         const p = synth.params.find((q) => q.id === id);
         if (!p) return;
         let v = norm !== undefined ? p.min + Math.min(1, Math.max(0, norm)) * (p.max - p.min) : value;
         if (p.choices || p.unit === 'int') v = Math.round(v);
-        p.value = Math.min(p.max, Math.max(p.min, v));
+        v = Math.min(p.max, Math.max(p.min, v));
+        if (synth.editing === 'B') { // editing B: scene B changes, A stays
+          if (v === p.value) delete synth.sceneB[p.id]; else synth.sceneB[p.id] = v;
+          return;
+        }
+        p.value = v;
+      },
+      editSynthScene({ scene }) {
+        synth.editing = scene === 'B' ? 'B' : 'A';
+      },
+      clearSynthSceneValue({ id }) {
+        delete synth.sceneB[id];
+      },
+      clearSynthSceneB() {
+        synth.sceneB = {};
       },
       saveSynthPatch({ name }) {
-        synth.patches[name] = Object.fromEntries(synth.params.map((p) => [p.id, p.value]));
+        synth.patches[name] = { ...Object.fromEntries(synth.params.map((p) => [p.id, p.value])), sceneB: { ...synth.sceneB } };
         synth.patch = name;
         emit('toast', 'Saved patch \u201c' + name + '\u201d');
       },
@@ -658,6 +682,7 @@
         const saved = synth.patches[name];
         if (!saved) return;
         synth.params.forEach((p) => { if (p.id in saved) p.value = saved[p.id]; });
+        synth.sceneB = { ...(saved.sceneB || {}) };
         synth.patch = name;
       },
       deleteSynthPatch({ name }) {

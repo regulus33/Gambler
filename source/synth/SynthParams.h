@@ -3,6 +3,8 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 
 #include <array>
+#include <cmath>
+#include <unordered_map>
 #include <vector>
 
 /**
@@ -18,6 +20,7 @@ namespace SynthParams {
         inline const juce::String ON = "synth_on";
         inline const juce::String MODE = "synth_mode";
         inline const juce::String VOLUME = "synth_volume";
+        inline const juce::String SCENE = "scene_pos"; // the A/B scene slider: 0 = A, 1 = B
 
         inline juce::String osc (int index, const char* name) { return "osc" + juce::String (index + 1) + "_" + name; }
 
@@ -130,6 +133,7 @@ namespace SynthParams {
 
     struct SynthSettings {
         bool on = false;
+        float scene = 0.0f; // the scene slider (0 = A, 1 = B); not part of a scene or a patch
         Mode mode = Mode::Mono;
         float volume = 0.5f; // linear gain
         std::array<Oscillator, kNumOscillators> osc {};
@@ -217,6 +221,7 @@ namespace SynthParams {
             GAMBLER_TARGET (ID::REVERB_PREDELAY, "Reverb pre-delay", skewedRange (0.0f, 500.0f, 80.0f), fx.reverbPredelayMs);
             GAMBLER_TARGET (ID::REVERB_LOWCUT, "Reverb low cut", skewedRange (20.0f, 1000.0f, 150.0f), fx.reverbLowCut);
             GAMBLER_TARGET (ID::REVERB_MIX, "Reverb mix", R (0.0f, 1.0f), fx.reverbMix);
+            GAMBLER_TARGET (ID::SCENE, "Scene", R (0.0f, 1.0f), scene);
 #undef GAMBLER_TARGET
             // the oscillator labels, with their numbers
             for (auto& target : t)
@@ -231,6 +236,66 @@ namespace SynthParams {
         juce::StringArray names { "None" };
         for (const auto& t : modTargets()) names.add (t.label);
         return names;
+    }
+
+    /**
+     * What glides between scene A and B: the mod targets (except the slider itself) plus the
+     * LFOs' free rate and phase and the mod rows' amounts. Everything else switches halfway.
+     */
+    inline const std::vector<ModTarget>& sceneGliders() {
+        static const std::vector<ModTarget> gliders = [] {
+            std::vector<ModTarget> g;
+            for (const auto& t : modTargets())
+                if (t.id != ID::SCENE) g.push_back (t);
+#define GAMBLER_GLIDER(id, range, field) \
+            g.push_back ({ id, id, range, [] (const SynthSettings& s) { return (float) (s.field); }, \
+                           [] (SynthSettings& s, float v) { s.field = v; } })
+            GAMBLER_GLIDER (ID::lfo (0, "hz"), skewedRange (0.05f, 20.0f, 1.0f), lfo[0].hz);
+            GAMBLER_GLIDER (ID::lfo (1, "hz"), skewedRange (0.05f, 20.0f, 1.0f), lfo[1].hz);
+            GAMBLER_GLIDER (ID::lfo (2, "hz"), skewedRange (0.05f, 20.0f, 1.0f), lfo[2].hz);
+            GAMBLER_GLIDER (ID::lfo (0, "phase"), juce::NormalisableRange<float> (0.0f, 1.0f), lfo[0].phase);
+            GAMBLER_GLIDER (ID::lfo (1, "phase"), juce::NormalisableRange<float> (0.0f, 1.0f), lfo[1].phase);
+            GAMBLER_GLIDER (ID::lfo (2, "phase"), juce::NormalisableRange<float> (0.0f, 1.0f), lfo[2].phase);
+            for (int i = 0; i < kNumModRows; ++i) {
+                // one per row: captureless lambdas need the index fixed, so spell them out via a table
+                static const std::array<float (*) (const SynthSettings&), kNumModRows> getters {
+                    [] (const SynthSettings& s) { return s.mod[0].amount; }, [] (const SynthSettings& s) { return s.mod[1].amount; },
+                    [] (const SynthSettings& s) { return s.mod[2].amount; }, [] (const SynthSettings& s) { return s.mod[3].amount; },
+                    [] (const SynthSettings& s) { return s.mod[4].amount; }, [] (const SynthSettings& s) { return s.mod[5].amount; },
+                    [] (const SynthSettings& s) { return s.mod[6].amount; }, [] (const SynthSettings& s) { return s.mod[7].amount; } };
+                static const std::array<void (*) (SynthSettings&, float), kNumModRows> setters {
+                    [] (SynthSettings& s, float v) { s.mod[0].amount = v; }, [] (SynthSettings& s, float v) { s.mod[1].amount = v; },
+                    [] (SynthSettings& s, float v) { s.mod[2].amount = v; }, [] (SynthSettings& s, float v) { s.mod[3].amount = v; },
+                    [] (SynthSettings& s, float v) { s.mod[4].amount = v; }, [] (SynthSettings& s, float v) { s.mod[5].amount = v; },
+                    [] (SynthSettings& s, float v) { s.mod[6].amount = v; }, [] (SynthSettings& s, float v) { s.mod[7].amount = v; } };
+                g.push_back ({ ID::mod (i, "amount"), ID::mod (i, "amount"), juce::NormalisableRange<float> (-1.0f, 1.0f),
+                               getters[(size_t) i], setters[(size_t) i] });
+            }
+#undef GAMBLER_GLIDER
+            return g;
+        }();
+        return gliders;
+    }
+
+    /**
+     * The settings between scene A and scene B at `pos` (0..1): gliding values move in their
+     * normalised range, everything else is A's below halfway and B's from halfway. The fields that
+     * aren't scene settings (on, the slider, tempo, transport) come from A.
+     */
+    inline void morph (const SynthSettings& a, const SynthSettings& b, float pos, SynthSettings& out) noexcept {
+        out = pos < 0.5f ? a : b;
+        out.on = a.on;
+        out.scene = a.scene;
+        out.bpm = a.bpm;
+        out.playing = a.playing;
+        if (pos <= 0.0f || pos >= 1.0f) return; // exactly A or B
+        for (const auto& g : sceneGliders()) {
+            const float va = g.get (a), vb = g.get (b);
+            if (va == vb) continue;
+            const float na = g.range.convertTo0to1 (juce::jlimit (g.range.start, g.range.end, va));
+            const float nb = g.range.convertTo0to1 (juce::jlimit (g.range.start, g.range.end, vb));
+            g.set (out, g.range.convertFrom0to1 (na + (nb - na) * pos));
+        }
     }
 
     // Adds the synth's parameters to a layout (the standalone's only).
@@ -259,6 +324,7 @@ namespace SynthParams {
         layout.add (std::make_unique<AudioParameterChoice> (ParameterID { ID::MODE, v }, "Voice mode",
                                                             StringArray { "Mono", "Legato", "Overlap" }, 0));
         addFloat (ID::VOLUME, "Synth volume", { -60.0f, 6.0f, 0.1f }, -6.0f);
+        addFloat (ID::SCENE, "Scene", { 0.0f, 1.0f }, 0.0f);
 
         for (int i = 0; i < kNumOscillators; ++i) {
             const auto n = "Osc " + String (i + 1) + " ";
@@ -421,6 +487,7 @@ namespace SynthParams {
      * safe on the audio thread. valid() is false when the layout has no synth (plugin formats).
      */
     class Reader {
+        using P = std::atomic<float>*;
     public:
         explicit Reader (juce::AudioProcessorValueTreeState& apvts) {
             auto p = [&] (const juce::String& id) { return apvts.getRawParameterValue (id); };
@@ -450,76 +517,99 @@ namespace SynthParams {
                                     p (ID::lfo (i, "hz")), p (ID::lfo (i, "retrig")), p (ID::lfo (i, "phase")) };
             for (int i = 0; i < kNumModRows; ++i)
                 mod[(size_t) i] = { p (ID::mod (i, "source")), p (ID::mod (i, "target")), p (ID::mod (i, "amount")) };
+            scene = p (ID::SCENE);
+            const auto& layout = uiLayout();
+            for (size_t i = 0; i < layout.size(); ++i)
+                if (auto* ptr = p (layout[i].id)) layoutIndex[ptr] = i;
         }
 
         bool valid() const noexcept { return on != nullptr; }
 
+        // Scene A: the parameters as they are.
         void read (SynthSettings& s) const noexcept {
+            readWith (s, [] (P p) { return p->load(); });
+        }
+
+        // Scene B: `b` (a SynthScene) holds a value (real units) per uiLayout() entry, or a "same as A" mark.
+        template <typename SceneValues>
+        void readB (SynthSettings& s, const SceneValues& b) const noexcept {
+            readWith (s, [&] (P p) {
+                const auto it = layoutIndex.find (p);
+                if (it != layoutIndex.end()) {
+                    const float v = b.get (it->second);
+                    if (!SceneValues::isSame (v)) return v;
+                }
+                return p->load();
+            });
+        }
+
+    private:
+        template <typename Load>
+        void readWith (SynthSettings& s, Load&& L) const noexcept {
             if (!valid()) { s.on = false; return; }
-            s.on = on->load() > 0.5f;
-            s.mode = static_cast<Mode> (juce::jlimit (0, 2, (int) std::lround (mode->load())));
-            s.volume = juce::Decibels::decibelsToGain (volume->load(), -60.0f);
+            s.scene = scene != nullptr ? scene->load() : 0.0f;
+            s.on = L (on) > 0.5f;
+            s.mode = static_cast<Mode> (juce::jlimit (0, 2, (int) std::lround (L (mode))));
+            s.volume = juce::Decibels::decibelsToGain (L (volume), -60.0f);
             for (size_t i = 0; i < osc.size(); ++i) {
                 const auto& a = osc[i];
                 auto& o = s.osc[i];
-                o.model = juce::jlimit (0, modelNames().size() - 1, (int) std::lround (a.model->load()));
-                o.harmonics = a.harmonics->load();
-                o.timbre = a.timbre->load();
-                o.morph = a.morph->load();
-                o.decay = a.decay->load();
-                o.level = a.level->load();
-                o.octave = (int) std::lround (a.octave->load());
-                o.fine = a.fine->load();
+                o.model = juce::jlimit (0, modelNames().size() - 1, (int) std::lround (L (a.model)));
+                o.harmonics = L (a.harmonics);
+                o.timbre = L (a.timbre);
+                o.morph = L (a.morph);
+                o.decay = L (a.decay);
+                o.level = L (a.level);
+                o.octave = (int) std::lround (L (a.octave));
+                o.fine = L (a.fine);
             }
-            s.cutoff = cutoff->load();
-            s.resonance = resonance->load();
-            s.drive = drive->load();
-            s.envAmount = envAmount->load();
-            s.filterEnv = fenv.read();
-            s.ampEnv = aenv.read();
+            s.cutoff = L (cutoff);
+            s.resonance = L (resonance);
+            s.drive = L (drive);
+            s.envAmount = L (envAmount);
+            s.filterEnv = fenv.read (L);
+            s.ampEnv = aenv.read (L);
 
             auto& f = s.fx;
-            f.delayDivision = juce::jlimit (0, delayDivisionNames().size() - 1, (int) std::lround (fx.delayTime->load()));
-            f.delayFeedback = fx.delayFeedback->load();
-            f.delayTone = fx.delayTone->load();
-            f.delayStyle = fx.delayStyle->load() > 0.5f ? DelayStyle::PingPong : DelayStyle::Stereo;
-            f.delayMix = fx.delayMix->load();
-            f.widenMs = fx.widenOffset->load();
-            f.widenMix = fx.widenMix->load();
-            f.reverbType = fx.reverbType->load() > 0.5f ? ReverbType::Abyss : ReverbType::Drift;
-            f.reverbSize = fx.reverbSize->load();
-            f.reverbDecay = fx.reverbDecay->load();
-            f.reverbTone = fx.reverbTone->load();
-            f.reverbMod = fx.reverbMod->load();
-            f.reverbPredelayMs = fx.reverbPredelay->load();
-            f.reverbLowCut = fx.reverbLowCut->load();
-            f.reverbMix = fx.reverbMix->load();
+            f.delayDivision = juce::jlimit (0, delayDivisionNames().size() - 1, (int) std::lround (L (fx.delayTime)));
+            f.delayFeedback = L (fx.delayFeedback);
+            f.delayTone = L (fx.delayTone);
+            f.delayStyle = L (fx.delayStyle) > 0.5f ? DelayStyle::PingPong : DelayStyle::Stereo;
+            f.delayMix = L (fx.delayMix);
+            f.widenMs = L (fx.widenOffset);
+            f.widenMix = L (fx.widenMix);
+            f.reverbType = L (fx.reverbType) > 0.5f ? ReverbType::Abyss : ReverbType::Drift;
+            f.reverbSize = L (fx.reverbSize);
+            f.reverbDecay = L (fx.reverbDecay);
+            f.reverbTone = L (fx.reverbTone);
+            f.reverbMod = L (fx.reverbMod);
+            f.reverbPredelayMs = L (fx.reverbPredelay);
+            f.reverbLowCut = L (fx.reverbLowCut);
+            f.reverbMix = L (fx.reverbMix);
 
             for (size_t i = 0; i < lfo.size(); ++i) {
                 const auto& a = lfo[i];
                 auto& l = s.lfo[i];
-                l.shape = static_cast<LfoShape> (juce::jlimit (0, lfoShapeNames().size() - 1, (int) std::lround (a.shape->load())));
-                l.synced = a.sync->load() > 0.5f;
-                l.division = juce::jlimit (0, lfoDivisionNames().size() - 1, (int) std::lround (a.rate->load()));
-                l.hz = a.hz->load();
-                l.retrigger = a.retrig->load() > 0.5f;
-                l.phase = a.phase->load();
+                l.shape = static_cast<LfoShape> (juce::jlimit (0, lfoShapeNames().size() - 1, (int) std::lround (L (a.shape))));
+                l.synced = L (a.sync) > 0.5f;
+                l.division = juce::jlimit (0, lfoDivisionNames().size() - 1, (int) std::lround (L (a.rate)));
+                l.hz = L (a.hz);
+                l.retrigger = L (a.retrig) > 0.5f;
+                l.phase = L (a.phase);
             }
             const int numTargets = (int) modTargets().size();
             for (size_t i = 0; i < mod.size(); ++i) {
                 auto& r = s.mod[i];
-                r.source = juce::jlimit (0, kNumLfos, (int) std::lround (mod[i].source->load()));
-                r.target = juce::jlimit (0, numTargets, (int) std::lround (mod[i].target->load()));
-                r.amount = mod[i].amount->load();
+                r.source = juce::jlimit (0, kNumLfos, (int) std::lround (L (mod[i].source)));
+                r.target = juce::jlimit (0, numTargets, (int) std::lround (L (mod[i].target)));
+                r.amount = L (mod[i].amount);
             }
         }
 
-    private:
-        using P = std::atomic<float>*;
         struct OscPtrs { P model, harmonics, timbre, morph, decay, level, octave, fine; };
         struct EnvPtrs {
             P a, d, s, r;
-            Adsr read() const noexcept { return { a->load(), d->load(), s->load(), r->load() }; }
+            template <typename Load> Adsr read (Load& L) const noexcept { return { L (a), L (d), L (s), L (r) }; }
         };
         P on = nullptr, mode = nullptr, volume = nullptr, cutoff = nullptr, resonance = nullptr, drive = nullptr, envAmount = nullptr;
         std::array<OscPtrs, kNumOscillators> osc {};
@@ -532,5 +622,7 @@ namespace SynthParams {
         struct ModPtrs { P source, target, amount; };
         std::array<LfoPtrs, kNumLfos> lfo {};
         std::array<ModPtrs, kNumModRows> mod {};
+        P scene = nullptr;
+        std::unordered_map<const std::atomic<float>*, size_t> layoutIndex; // raw value -> uiLayout() index
     };
 }

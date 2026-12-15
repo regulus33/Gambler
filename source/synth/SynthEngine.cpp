@@ -86,8 +86,8 @@ void SynthEngine::handle (const juce::MidiMessage& m) noexcept {
     else if (m.isAllNotesOff() || m.isAllSoundOff()) allNotesOff();
 }
 
-void SynthEngine::renderInternal (const SynthParams::SynthSettings& settings, int offset) noexcept {
-    modulation.process (settings, modulated);
+void SynthEngine::renderInternal (int offset) noexcept {
+    modulation.process (*sceneA, sceneB, base, modulated);
     const auto& s = modulated;
     float mono[kBlockSize] {};
     for (auto& v : voices) {
@@ -110,10 +110,15 @@ void SynthEngine::addToOutput (juce::AudioBuffer<float>& buffer, int start, cons
         buffer.addFrom (ch, start, ch % 2 == 0 ? l : r, count);
 }
 
-void SynthEngine::process (const SynthParams::SynthSettings& s, juce::AudioBuffer<float>& buffer,
-                           const juce::MidiBuffer& midi) noexcept {
+void SynthEngine::process (const SynthParams::SynthSettings& a, const SynthParams::SynthSettings* b,
+                           juce::AudioBuffer<float>& buffer, const juce::MidiBuffer& midi) noexcept {
     const int numSamples = buffer.getNumSamples();
     if (numSamples <= 0 || buffer.getNumChannels() == 0) return;
+    if (b != nullptr) SynthParams::morph (a, *b, a.scene, base);
+    else base = a;
+    sceneA = &a;
+    sceneB = b;
+    const auto& s = base;
     juce::ScopedNoDenormals noDenormals; // filter, envelope and reverb tails decay into denormals otherwise
 
     if (s.mode != mode) {
@@ -138,7 +143,7 @@ void SynthEngine::process (const SynthParams::SynthSettings& s, juce::AudioBuffe
             for (; events != end && (*events).samplePosition < pos + kBlockSize; ++events)
                 handle ((*events).getMessage());
             if (fifoCount == 0) {
-                renderInternal (s, 0);
+                renderInternal (0);
                 fifoCount = kBlockSize;
             }
             // the fifo holds what's left of the last rendered block (blocks don't align with devices)
@@ -161,7 +166,7 @@ void SynthEngine::process (const SynthParams::SynthSettings& s, juce::AudioBuffe
         const double devicePos = (double) rendered / ratio;
         for (; events != end && (*events).samplePosition <= devicePos; ++events)
             handle ((*events).getMessage());
-        renderInternal (s, fifoCount);
+        renderInternal (fifoCount);
         fifoCount += kBlockSize;
         rendered += kBlockSize;
     }
