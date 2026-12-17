@@ -53,6 +53,9 @@ public:
     void process (const SynthParams::SynthSettings& a, const SynthParams::SynthSettings* b,
                   juce::AudioBuffer<float>& buffer, const juce::MidiBuffer& midi) noexcept;
 
+    // The lock lanes' values for this block (see SynthMod::setLocks).
+    void setLocks (const std::array<float, 64>& normalised) noexcept { modulation.setLocks (normalised); }
+
     // Exposed for tests.
     const SynthParams::SynthSettings& lastModulatedSettings() const noexcept { return modulated; }
     void noteOn (int note) noexcept;

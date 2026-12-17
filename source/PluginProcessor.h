@@ -3,6 +3,7 @@
 #include "backend/Clock.h"
 #include "backend/DawSync.h"
 #include "backend/InternalState.h"
+#include "backend/LockModel.h"
 #include "backend/MidiLearnRegistry/MidiLearnRegistry.h"
 #include "backend/MidiNoteRouter.h"
 #include "backend/NoteOffScheduler.h"
@@ -71,6 +72,10 @@ public:
     // Access to InternalState (ValueTree-backed, for non-MIDI-mappable state)
     InternalState& getInternalState() noexcept { return internalState; }
     const InternalState& getInternalState() const noexcept { return internalState; }
+
+    // The lock lanes (the Locks page): the model (message thread) and its audio-thread side.
+    LockModel& getLocks() noexcept { return *lockModel; }
+    Locks::Engine& getLockEngine() noexcept { return *lockEngine; }
 
     Clock& getClock() noexcept { return clock; }
     const Clock& getClock() const noexcept { return clock; }
@@ -265,6 +270,12 @@ private:
     // ValueTree-backed state for non-MIDI-mappable parameters
     InternalState internalState;
 
+    // Lock lanes (made in the constructor, after internalState)
+    std::unique_ptr<Locks::Engine> lockEngine;
+    std::unique_ptr<LockModel> lockModel;
+    Locks::Engine::Output lockOutput;
+    juce::int64 lastTickSample = 0;
+
     // Clock and DAW synchronization
     Clock clock; // clock just tells us if we shouldTick()
     DawSync dawSync; // daw sing
@@ -419,6 +430,9 @@ private:
     void emitMidiClockPulses();
     void detectDawTransport();
     void tickSequencer(juce::MidiBuffer& midiMessages, int sampleOffsetInBlock, int blockSize);
+    // The lock lanes for this block, with the steps it is about to play counted in: synth values
+    // and CCs (sent at the last step's offset, just before its note).
+    void processLocks(juce::MidiBuffer& midiMessages, int blockSize, int lastPulseOffset, int pulseCount);
     void emitCcModulations(juce::MidiBuffer& midiMessages,
                            const std::vector<StepModulationData>& mods,
                            juce::uint8& velocityOut,

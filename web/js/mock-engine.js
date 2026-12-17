@@ -72,6 +72,8 @@
       presetName: '',
       learn: { active: false, selected: null, mappings: {} },
       sound: true,
+      locks: { write: 1, nextUid: 1, lanes: [] }, // lock lanes: cells are LOCK_CELLS values 0..1
+      lockTicks: 0, // steps played since the start: the lanes count their loops from it
     };
 
     const demo = [48, 55, 60, -1, 63, 60, 58, 55, 53, -1, 60, 65, 67, 63, 60, 58];
@@ -80,6 +82,101 @@
     Object.assign(s.steps[6], { notes: [58, 70, -1, -1, -1, -1, -1, -1], count: 2 });
     s.steps[5].chance = 50;
     s.steps[7].chance = 25;
+
+    // ---------- lock lanes (ported from Locks.h and LockModel.h) ----------
+    const LOCK_MAX = 8, LOCK_STEPS = 32, CPS = 8, LOCK_CELLS = LOCK_STEPS * CPS;
+    const CELL_CHARS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
+    const encodeCells = (cells) => Array.from(cells, (v) => {
+      const q = clamp(Math.round(v * 4095), 0, 4095);
+      return CELL_CHARS[q >> 6] + CELL_CHARS[q & 63];
+    }).join('');
+    // A random line inside the lane's range: a walk, ramps, or spikes; with Snap a held value per step.
+    function randomLine(l) {
+      const steps = clamp(l.length, 1, LOCK_STEPS), n = steps * CPS;
+      const lo = Math.min(l.min, l.max), hi = Math.max(l.min, l.max), span = hi - lo;
+      const r = Math.random, inRange = () => lo + r() * span;
+      const out = l.cells.slice();
+      if (l.snap) {
+        let y = inRange();
+        for (let st = 0; st < steps; st++) {
+          if (r() < 0.7) y = clamp(y + (r() - 0.5) * 0.9 * span, lo, hi);
+          for (let k = 0; k < CPS; k++) out[st * CPS + k] = y;
+        }
+        return out;
+      }
+      const pts = [];
+      const shape = Math.min(2, Math.floor(r() * 3));
+      const want = clamp(2 + Math.floor(r() * Math.max(1, Math.floor(steps / 2) + 2)), 2, 12);
+      if (shape === 0) {
+        let y = inRange();
+        for (let i = 0; i < want; i++) {
+          pts.push({ x: (i + (i ? (r() - 0.5) * 0.6 : 0)) * steps / want, y, bend: (r() - 0.5) * 1.2 });
+          y = clamp(y + (r() - 0.5) * 0.7 * span, lo, hi);
+        }
+      } else if (shape === 1) {
+        const m = Math.max(2, Math.floor(want / 2));
+        let up = r() < 0.5;
+        for (let i = 0; i < m; i++) {
+          pts.push({ x: (i + (i ? (r() - 0.5) * 0.5 : 0)) * steps / m, y: up ? hi - r() * 0.25 * span : lo + r() * 0.25 * span, bend: (r() - 0.5) * 1.8 });
+          up = !up;
+        }
+      } else {
+        const base = lo + r() * 0.2 * span;
+        pts.push({ x: 0, y: base, bend: 0 });
+        let x = 0;
+        for (let i = 0; i < clamp(Math.floor(want / 3) + 1, 1, Math.max(1, Math.floor(steps / 2))); i++) {
+          x = Math.max(x + 1, Math.floor(r() * steps));
+          if (x + 0.7 >= steps) break;
+          pts.push({ x, y: base, bend: 0 }, { x: x + 0.12, y: hi - r() * 0.3 * span, bend: -0.5 - r() * 0.4 }, { x: x + 0.7, y: base, bend: 0 });
+          x += 1;
+        }
+      }
+      for (let c = 0; c < n; c++) {
+        const x = c / CPS;
+        let i = pts.length - 1;
+        pts.forEach((p, j) => { if (p.x <= x) i = j; });
+        const a = pts[i], wrapped = x < pts[0].x, b = pts[(i + 1) % pts.length];
+        const x0 = wrapped ? a.x - steps : a.x;
+        const x1 = i + 1 < pts.length && !wrapped ? b.x : b.x + steps;
+        const t = x1 > x0 ? clamp((x - x0) / (x1 - x0), 0, 1) : 0;
+        out[c] = clamp(a.y + (b.y - a.y) * Math.pow(t, Math.pow(2, a.bend * 3)), 0, 1);
+      }
+      return out;
+    }
+    const lockRec = new Map(); // uid -> { target, written }: lanes recording while Roll is held
+    const lockLane = (uid) => s.locks.lanes.find((l) => l.uid === uid);
+    function addLockLane(target) {
+      if (s.locks.lanes.length >= LOCK_MAX) return emit('toast', 'Eight lanes is the most');
+      const used = s.locks.lanes.map((l) => l.target);
+      const pool = synth.modTargets.filter((t) => t.id !== 'scene_pos' && t.id !== 'synth_volume').map((t) => 'synth:' + t.id);
+      const fresh = pool.filter((t) => !used.includes(t));
+      const from = fresh.length ? fresh : pool;
+      const t = target || from[Math.floor(Math.random() * from.length)];
+      const cc = t.startsWith('cc:');
+      const l = { uid: s.locks.nextUid++, target: t, length: [16, 16, 12, 8, 6, 5][Math.floor(Math.random() * 6)], snap: Math.random() < 0.25,
+        on: true, linked: true, min: cc ? 0 : 0.2, max: cc ? 1 : 0.8, cells: Array(LOCK_CELLS).fill(0.5) };
+      l.cells = randomLine(l);
+      s.locks.lanes.push(l);
+      return l;
+    }
+    function recordLocks() {
+      if (!s.roll) { lockRec.clear(); return false; }
+      let any = false;
+      s.locks.lanes.forEach((l) => {
+        if (!l.linked || !l.on) { lockRec.delete(l.uid); return; }
+        const n = l.length * CPS;
+        let rec = lockRec.get(l.uid);
+        if (!rec || rec.written >= n) lockRec.set(l.uid, (rec = { target: randomLine(l), written: 0 }));
+        const step = (s.lockTicks - 1) % l.length;
+        for (let k = 0; k < CPS; k++) {
+          const c = step * CPS + k;
+          l.cells[c] += (rec.target[c] - l.cells[c]) * s.locks.write;
+        }
+        rec.written += CPS;
+        any = true;
+      });
+      return any;
+    }
 
     // ---------- scale / range (ported from ScaleQuantizer) ----------
     const inScale = (n) => s.scale[((n % 12) + 12) % 12];
@@ -184,7 +281,7 @@
     // ---------- presets ----------
     const presetData = {};
     function capturePreset() {
-      const { presets, presetName, learn, transport, currentStep, sound, ...rest } = s;
+      const { presets, presetName, learn, transport, currentStep, sound, lockTicks, ...rest } = s;
       return JSON.stringify(rest);
     }
     function savePreset(name) {
@@ -238,6 +335,8 @@
     }
 
     function tick() {
+      s.lockTicks++;
+      if (recordLocks()) emitState();
       const idx = (s.currentStep + 1) % s.length;
       s.currentStep = idx;
       const st = s.steps[idx];
@@ -260,7 +359,7 @@
       if (note >= 0 && !rolls(mix(st.chance, st.chanceB))) note = -1;
 
       playNote(note, stepMs() * s.noteLength);
-      emit('tick', { step: idx, sub, note });
+      emit('tick', { step: idx, sub, note, lockStep: s.lockTicks - 1 });
       if (changed) emitState();
     }
 
@@ -277,6 +376,8 @@
     }
 
     function resetPlayhead() {
+      s.lockTicks = 0;
+      lockRec.clear();
       s.currentStep = -1;
       s.steps.forEach((st) => (st.cur = -1));
     }
@@ -409,6 +510,15 @@
         allowed: Array.from({ length: 128 }, (_, n) => n).filter(allowedNote),
         learn: { ...s.learn, mappings: { ...s.learn.mappings } },
         synth: synthSnapshot(),
+        locks: {
+          lanes: s.locks.lanes.map((l) => {
+            const rec = lockRec.get(l.uid);
+            return { uid: l.uid, target: l.target, length: l.length, snap: l.snap, on: l.on, linked: l.linked, min: l.min, max: l.max,
+              cells: encodeCells(l.cells), live: true, ...(rec ? { ghost: encodeCells(rec.target) } : {}) };
+          }),
+          write: s.locks.write, max: LOCK_MAX, maxSteps: LOCK_STEPS, cellsPerStep: CPS, synthTargets: true,
+        },
+        lockStep: s.lockTicks - 1,
       };
     }
 
@@ -702,6 +812,33 @@
         }
         p.value = v;
       },
+      // ---- lock lanes
+      addLockLane({ target }) {
+        addLockLane(target);
+      },
+      removeLockLane({ uid }) {
+        s.locks.lanes = s.locks.lanes.filter((l) => l.uid !== uid);
+      },
+      setLockLane({ uid, ...fields }) {
+        const l = lockLane(uid);
+        if (!l) return;
+        if (typeof fields.target === 'string' && /^(synth|cc):/.test(fields.target)) l.target = fields.target;
+        if (fields.length != null) l.length = clamp(Math.round(fields.length), 1, LOCK_STEPS);
+        ['snap', 'on', 'linked'].forEach((k) => { if (fields[k] != null) l[k] = !!fields[k]; });
+        ['min', 'max'].forEach((k) => { if (fields[k] != null) l[k] = clamp(+fields[k], 0, 1); });
+      },
+      drawLock({ uid, from, values }) {
+        const l = lockLane(uid);
+        if (!l) return;
+        values.forEach((v, k) => { if (from + k >= 0 && from + k < LOCK_CELLS) l.cells[from + k] = clamp(+v, 0, 1); });
+      },
+      rollLockLane({ uid }) {
+        const l = lockLane(uid);
+        if (l) l.cells = randomLine(l);
+      },
+      setLockWrite({ amount }) {
+        s.locks.write = clamp(+amount, 0.05, 1);
+      },
       // ---- the A/B scene slider
       setScenePos({ pos }) {
         s.scenePos = clamp(+pos || 0, 0, 1);
@@ -749,6 +886,13 @@
         if (!window.open(url, '_blank')) emit('toast', 'Report bugs at github.com/regulus33/Gambler/issues');
       },
     };
+
+    // two lanes to start with in the browser preview
+    [['synth:flt_cutoff', 16, false], ['cc:74', 5, true]].forEach(([target, length, snap]) => {
+      const l = addLockLane(target);
+      Object.assign(l, { length, snap });
+      l.cells = randomLine(l);
+    });
 
     savePreset('Night Bus');
     s.presetName = '';

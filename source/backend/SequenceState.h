@@ -442,6 +442,7 @@ public:
     void nudgeLeft() { seq.nudgeLeft(); }
     void nudgeRight() { seq.nudgeRight(); }
     void reset() { seq.reset(); }
+    long long tickCount() const { return seq.tickCount(); }
     void applyPendingNoteWrites() { seq.applyPendingNoteWrites(); }
 
     // ========================================

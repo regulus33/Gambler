@@ -19,7 +19,7 @@
       <button id="preset-next" class="icon-btn" data-icon="chevR" data-learn="preset-next" aria-label="Next preset"></button>
     </div>
 
-    <div id="view-seg" class="seg view-seg" role="group" aria-label="Upper view"><button data-v="scale">Scale</button><button data-v="melody">Melody</button><button data-v="synth" hidden>Synth</button></div>
+    <div id="view-seg" class="seg view-seg" role="group" aria-label="Upper view"><button data-v="scale">Scale</button><button data-v="melody">Melody</button><button data-v="synth" hidden>Synth</button><button data-v="locks">Locks</button></div>
 
     <!-- The A/B scene slider: the sequence's and the synth's scenes. B captures into scene B. -->
     <div id="scene" class="scene" role="group" aria-label="Scene slider">
@@ -65,6 +65,19 @@
         <div id="synth-mode" class="seg" role="group" aria-label="Voice mode"></div>
       </div>
       <div id="synth-pages" class="synth-pages"></div>
+    </div>
+
+    <!-- Lock lanes: lines that move a synth setting or send a MIDI CC as the sequence plays, each
+         over its own length. Built from state.locks by app.js (drawLocks). -->
+    <div id="locks" class="locks-panel" aria-label="Locks">
+      <div class="locks-head">
+        <button id="lock-add" class="chip" aria-label="Add a lane with a random target"><span data-icon="plus"></span>Lane</button>
+        <span id="lock-hint" class="locks-hint"></span>
+        <div class="bar-spacer"></div>
+        <span class="label">Roll writes</span>
+        <div id="lock-write" class="seg" role="group" aria-label="How much of the new line Roll writes on each pass"><button data-v="1">All</button><button data-v="0.5">Half</button><button data-v="0.2">A bit</button></div>
+      </div>
+      <div id="lock-lanes" class="lock-lanes"></div>
     </div>
 
     <div class="side">

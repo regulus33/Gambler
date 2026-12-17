@@ -24,6 +24,12 @@ public:
 
     SynthMod() noexcept { reset(); }
 
+    /**
+     * The lock lanes' values, normalised, per modTargets() index (-1: not locked). A lock replaces
+     * the knob (and scene) value; the LFO rows then move the locked value. Changes glide over ~3 ms.
+     */
+    void setLocks (const std::array<float, 64>& normalised) noexcept { locks = normalised; }
+
     // A new note started (not a legato glide): LFOs set to "Note" restart.
     void noteStarted() noexcept { retrigger = true; }
 
@@ -35,6 +41,8 @@ public:
         }
         wasPlaying = false;
         retrigger = false;
+        locks.fill (-1.0f);
+        lockOut.fill (-1.0f);
     }
 
     // Once per engine block, without scenes: advances the LFOs and writes the modulated settings into `out`.
@@ -87,6 +95,13 @@ public:
         else out = in;
         out.scene = pos;
 
+        for (size_t t = 0; t < targets.size() && t < locks.size(); ++t) {
+            float& o = lockOut[t];
+            if (locks[t] < 0.0f || t == scene) { o = -1.0f; continue; }
+            o = o < 0.0f ? locks[t] : o + (locks[t] - o) * kLockSlew;
+            targets[t].set (out, targets[t].range.convertFrom0to1 (juce::jlimit (0.0f, 1.0f, o)));
+        }
+
         for (size_t t = 0; t < targets.size(); ++t) {
             if (offset[t] == 0.0f || t == scene) continue;
             const auto& target = targets[t];
@@ -124,6 +139,7 @@ private:
     };
 
     static constexpr float kSlew = 0.1175f; // 1 - exp(-0.25 ms / 2 ms)
+    static constexpr float kLockSlew = 0.08f; // 1 - exp(-0.25 ms / 3 ms)
 
     static void restart (Lfo& l) noexcept {
         l.phase = 0.0;
@@ -159,4 +175,5 @@ private:
     std::array<Lfo, SynthParams::kNumLfos> lfos {};
     bool wasPlaying = false;
     bool retrigger = false;
+    std::array<float, 64> locks {}, lockOut {};
 };

@@ -31,7 +31,14 @@
 //                   modTargets[] { id, label }: what a mod row can move (row target value n = modTargets[n - 1]) }
 //                 A param's norm/value/text are the edited scene's (B while capturing B); a param scene B
 //                 changes also has a, b: each scene's norm.
-//   tick   { step, sub, note }  once per sequencer step (note -1: a rest, or the step's chance said no)
+//     locks       the lock lanes: { lanes[], write (0.05..1: how much of a new line Roll writes per pass),
+//                 max (lanes), maxSteps, cellsPerStep, synthTargets (false in the plugins: CCs only) }
+//                 lane { uid, target ('synth:<param id>' | 'cc:<number>'), length (steps), snap, on, linked
+//                 (Roll records into it), min, max (range of random lines, 0..1), cells (maxSteps x
+//                 cellsPerStep values, 2 chars each, 12 bits: see decodeCells in app.js), live (false: a
+//                 synth target in a plugin), ghost? (while recording: the line it's recording towards) }
+//     lockStep    the lanes' step count since the sequencer started (-1 before); a lane is at lockStep % length
+//   tick   { step, sub, note, lockStep }  once per sequencer step (note -1: a rest, or the step's chance said no)
 //   noteOff  the sounding note ended (clears the key highlight)
 //   toast  string
 //
@@ -66,6 +73,11 @@
 //   saveSynthPatch {name}  loadSynthPatch {name}  deleteSynthPatch {name}  cycleSynthPatch {dir}
 //                                    the synth's sound on its own (every synth param but synth_on, and
 //                                    scene B; not the slider), separate from the sequence presets
+//   addLockLane {target?}            a lane with a random target (or the one given) and a random line; 8 at most
+//   removeLockLane {uid}  rollLockLane {uid} (a new random line now)
+//   setLockLane {uid, target?, length?, snap?, on?, linked?, min?, max?}
+//   drawLock {uid, from, values[]}  cells from `from` on (0..1)
+//   setLockWrite {amount}            how much of the new line Roll writes on each pass (1 = all)
 //   reportBug                       opens a pre-filled GitHub issue (an AUv3 copies the link and toasts instead)
 //   midiChord {notes}               mock engine only: stands in for a chord held on MIDI input
 // -------------------------------------------------------------------------

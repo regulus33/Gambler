@@ -215,6 +215,14 @@ public:
     void resetNoteColours();
 
     // ========================================
+    // PLAIN PROPERTIES (the lock lanes: LockModel keeps its own `lock_` properties here)
+    // ========================================
+    juce::var getProperty(const juce::Identifier& id, const juce::var& fallback = {}) const { return tree.getProperty(id, fallback); }
+    bool hasProperty(const juce::Identifier& id) const { return tree.hasProperty(id); }
+    void setProperty(const juce::Identifier& id, const juce::var& value) { tree.setProperty(id, value, nullptr); }
+    void removeProperty(const juce::Identifier& id) { tree.removeProperty(id, nullptr); }
+
+    // ========================================
     // SERIALIZATION
     // ========================================
     juce::ValueTree getState() const;

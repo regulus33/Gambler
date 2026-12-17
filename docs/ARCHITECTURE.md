@@ -288,6 +288,15 @@ The synth's settings are APVTS parameters, so they're in the saved session and i
 - **Off by default**: with `synth_on` off, `process()` adds nothing and lets go of any notes; switching it off also clears the effects.
 - **Licence**: Plaits and the parts of stmlib it needs are MIT (Emilie Gillet); CloudSeedCore is MIT (Ghost Note Audio); Galactic is MIT (Chris Johnson, airwindows). No GPL code: the App Store build can't carry it. Nothing in the app or listing uses the original module's name; the models have our own names. `third_party/mutable/README.md` records where the code came from.
 
+### 4.10 Lock lanes (the Locks page)
+
+Up to 8 lanes, each a line that moves one target as the sequence plays: a synth parameter (any `SynthParams::modTargets()` entry but Scene; standalone only) or a MIDI CC on the output channel (every format). Each lane has its own length (1-32 steps) and loops on its own count of sequencer steps since the start (`Sequence::tickCount()`), so lanes of different lengths drift against the melody. The line is 8 cells per step, 0..1 of the target's range (the knob's normalised range, or CC 0..127); it glides between cells, or with Snap holds each step's first value.
+
+- **Storage** (`LockModel.h`, message thread): plain `lock_` properties in InternalState (`lock_count`, `lock_write`, `lock_<i>_target` "synth:<id>" / "cc:<n>", `_length`, `_snap`, `_on`, `_linked`, `_min`, `_max`, `_cells`: 2 characters a cell, 12 bits). So sequence presets and the session carry the lanes, and older presets (which have none) clear them. A synth lane in a plugin is kept but does nothing (`live: false` in the UI).
+- **Audio side** (`Locks.h`, `Locks::Engine`): the model publishes a full copy through a triple buffer after every change (and `reload()` after a preset or session loads). `PluginProcessor::processLocks` runs once per block before the block's steps play, with those steps counted in, so a step's CC goes out just before its note-on (at the last step's offset). CCs are sent only when their value changes. Synth values go to `SynthEngine::setLocks`; `SynthMod` puts the locked value in place of the knob (and the scene mix), glides changes over ~3 ms, and the LFO rows then move it. Two lanes on one target: the upper one wins.
+- **Recording**: while Roll is held (playing), each linked lane (`linked`, the dice "Roll" chip) records a new random line (`Locks::randomLine`: a walk, ramps or spikes inside the lane's range; held values per step with Snap). Each cell the playhead passes moves `write` of the way to it (the "Roll writes" All / Half / A bit setting); after a whole pass the next line starts, so holding Roll keeps the lane changing, as Roll does with notes. The audio thread writes into its own copy and queues the writes (`Engine::takeWrites`); `UiBridge::flush` stores them through `LockModel::sync()` (so, like Roll's notes, they're stored once the editor has been opened). The line being recorded towards is in the UI state as `ghost` and drawn dashed.
+- **UI**: the Locks tab takes the upper area (`drawLocks` in `app.js`); it keeps the actions row in short windows because Roll records into the lanes. Drawing sends `drawLock` with the changed cells; the playhead is moved on between `tick` events from `lockStep`.
+
 ---
 
 ## 5. UI Architecture
@@ -394,6 +403,7 @@ If you disable scale degrees or shrink the range, stored notes may no longer qua
 | **Add / wire a UI control** | `web/index.html` + `web/js/app.js` for the control, a new action in the contract at the top of `web/js/bridge.js`, then handle it in `source/bridge/UiBridge.cpp` (and in `web/js/mock-engine.js` so the browser preview keeps working). |
 | **Add a preset field** | Ensure it lives in APVTS or InternalState; `getStateAsXml` / `loadStateFromXml` / `getStateInformation` / `setStateInformation` already save both stores. |
 | **Add MIDI learn support** | `source/backend/MidiLearnRegistry/`, `source/backend/MidiMapping/`, and `handleMidiMapping()` in `PluginProcessor.cpp`. |
+| **Change the lock lanes** | `source/backend/Locks.h` (evaluation, random lines, recording, audio side), `source/backend/LockModel.h` (storage, actions), `PluginProcessor::processLocks`, `SynthMod::setLocks`, `drawLocks` in `web/js/app.js`. Tests in `tests/LocksTests.cpp`. |
 | **Change the built-in synth** | `source/synth/` (`SynthEngine` for voices and modes, `SynthVoice` for the sound, `SynthParams.h` for parameters and their UI list). Tests in `tests/SynthTests.cpp`; CPU check with a Release build: `./Tests "[.synth-cpu]"`. |
 | **Add tests** | `tests/` uses Catch2. Add cases that exercise `SequenceState`, `Sequence`, `DawSync`, or `ScaleQuantizer`. |
 

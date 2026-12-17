@@ -38,6 +38,10 @@ PluginProcessor::PluginProcessor()
     // Initialize APVTS-backed state accessor (with InternalState for non-MIDI-mappable params)
     sequenceState = std::make_unique<SequenceState> (apvts, internalState);
 
+    lockEngine = std::make_unique<Locks::Engine>();
+    lockModel = std::make_unique<LockModel> (internalState, *lockEngine);
+    lockModel->setHasSynth (synth != nullptr);
+
     // Register as listener for all parameter changes
     for (auto* param : apvts.processor.getParameters()) {
         // we dynamic cast the param because we don't know what type it will be and RangedAudioParameter is the top parent of AudioParameterBool and so on.
@@ -227,10 +231,13 @@ void PluginProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Midi
     detectDawTransport();
 
     if (sequencerState.load() == PlaybackState::Playing) {
-        for (int sampleOffset : clock.drainPulses())
+        const auto pulses = clock.drainPulses();
+        processLocks(midiMessages, blockSize, pulses.empty() ? -1 : pulses.back(), (int) pulses.size());
+        for (int sampleOffset : pulses)
             tickSequencer(midiMessages, sampleOffset, blockSize);
     } else {
         clock.drainPulses();  // discard so they don't pile up while paused
+        processLocks(midiMessages, blockSize, -1, 0);
     }
 
     // The built-in synth plays exactly what Gambler sends out this block.
@@ -338,6 +345,30 @@ void PluginProcessor::emitCcModulations(juce::MidiBuffer& midiMessages,
     }
 }
 
+void PluginProcessor::processLocks(juce::MidiBuffer& midiMessages, int blockSize, int lastPulseOffset, int pulseCount) {
+    const auto playback = sequencerState.load();
+    auto& state = getState();
+    // the step the lanes are on once this block's steps have played (-1: not started)
+    const long long step = playback == PlaybackState::Stopped ? -1 : state.tickCount() + pulseCount - 1;
+    double frac = 0.0;
+    if (playback == PlaybackState::Playing && pulseCount == 0 && step >= 0) {
+        const double samplesPerStep = clock.calculateSamplesPerStep (computeCurrentDawBpm(), getSampleRate());
+        const juce::int64 blockStart = currentSamplePosition - blockSize;
+        if (samplesPerStep > 0.0) frac = (double) (blockStart - lastTickSample) / samplesPerStep;
+    }
+    const bool rolling = playback == PlaybackState::Playing && state.getIsRandom();
+    lockEngine->process (step, frac, rolling, lockOutput);
+
+    const int offset = juce::jmax (0, lastPulseOffset);
+    for (int i = 0; i < lockOutput.ccCount; ++i) {
+        const auto& cc = lockOutput.cc[(size_t) i];
+        auto msg = juce::MidiMessage::controllerEvent (getMidiOutputChannel(), cc.number, cc.value);
+        midiMessages.addEvent (msg, offset);
+        if (midiOutput) midiOutput->sendMessageNow (msg);
+    }
+    if (synth) synth->setLocks (lockOutput.synth);
+}
+
 void PluginProcessor::tickSequencer(juce::MidiBuffer& midiMessages,
                                      int sampleOffsetInBlock,
                                      int blockSize) {
@@ -358,6 +389,7 @@ void PluginProcessor::tickSequencer(juce::MidiBuffer& midiMessages,
     // so the absolute sample position of this pulse is (end - blockSize + offset).
     const juce::int64 blockStartSample = currentSamplePosition - static_cast<juce::int64>(blockSize);
     const juce::int64 noteOnSample     = blockStartSample + static_cast<juce::int64>(sampleOffsetInBlock);
+    lastTickSample = noteOnSample;
 
     if (note >= 0) {
         auto selectedMods = state.getSelectedModulations(currentStepIndex);
@@ -473,6 +505,7 @@ void PluginProcessor::setStateInformation (const void* data, int sizeInBytes) {
             if (auto* internalStateXml = rootXml->getChildByName (InternalState::IDs::ROOT_TYPE)) {
                 internalState.setState (juce::ValueTree::fromXml (*internalStateXml));
                 getState().syncProbabilityFromState(); // the legacy editor's chance grid lives partly in memory
+                lockModel->reload();
                 DBG ("  - InternalState loaded (step notes, modulations, etc.)");
             }
 
@@ -1080,6 +1113,7 @@ void PluginProcessor::loadStateFromXml (const juce::XmlElement& xml) {
     if (auto* internalStateXml = xml.getChildByName (InternalState::IDs::ROOT_TYPE)) {
         internalState.setState (juce::ValueTree::fromXml (*internalStateXml));
         getState().syncProbabilityFromState(); // the legacy editor's chance grid lives partly in memory
+        lockModel->reload();
         DBG ("  - InternalState loaded (step notes, modulations, etc.)");
     }
 

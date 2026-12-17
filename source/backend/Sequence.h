@@ -260,6 +260,7 @@ public:
      * @return quantized MIDI note, or -1 for rest
      */
     int tick() {
+        ticks.fetch_add(1, std::memory_order_relaxed);
         int len = length();
         if (len <= 0) return -1;
         int idx = (currentIndex() + 1) % len;
@@ -369,7 +370,11 @@ public:
     // RESET
     // ========================================
 
+    /** Steps played since the sequencer (re)started: the lock lanes count their own loops from it. */
+    long long tickCount() const { return ticks.load(std::memory_order_relaxed); }
+
     void reset() {
+        ticks.store(0, std::memory_order_relaxed);
         setCurrentIndex(-1);
         for (int i = 0; i < ParamConstants::MAX_STEPS; i++)
             step(i).setCurrentSubstep(-1);
@@ -404,6 +409,7 @@ private:
     std::minstd_rand dice { std::random_device{}() };
     std::atomic<int> lastPlayed { -1 };
     std::atomic<bool> editingB { false };
+    std::atomic<long long> ticks { 0 };
 
     int mix(int a, int b) const {
         return a == b ? a : juce::roundToInt(static_cast<float>(a) + static_cast<float>(b - a) * scenePos());

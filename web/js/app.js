@@ -29,7 +29,7 @@
   const ui = { page: 0, drag: null, lenPreview: null, playedPc: -1, range: 0, view: 'scale' };
   try {
     const saved = localStorage.getItem('gambler.view');
-    ui.view = saved === 'melody' || saved === 'synth' ? saved : 'scale';
+    ui.view = ['melody', 'synth', 'locks'].includes(saved) ? saved : 'scale';
   } catch (e) { /* storage unavailable */ }
 
   function remember(key, value) {
@@ -293,9 +293,11 @@
     if (ui.view === 'synth' && !S.synth) ui.view = 'scale';
     document.body.classList.toggle('view-melody', ui.view === 'melody');
     document.body.classList.toggle('view-synth', ui.view === 'synth');
+    document.body.classList.toggle('view-locks', ui.view === 'locks');
     $$('#view-seg button').forEach((b) => b.classList.toggle('is-on', b.dataset.v === ui.view));
     if (ui.view === 'melody') roll.draw(len);
     if (ui.view === 'synth') drawSynth();
+    if (ui.view === 'locks') drawLocks();
 
     drawLearn();
     if (!$('#sheet').hidden) drawSettings();
@@ -817,6 +819,366 @@
       if (step) { e.preventDefault(); setScene(sceneState().pos + step); sceneLocal = null; }
     });
   })();
+
+  // ================================================================ locks
+  // Lock lanes (state.locks): each lane is a line over its own length (1..32 steps, 8 cells a
+  // step, 0..1 of its target's range) that moves a synth setting or sends a MIDI CC. Drag across a
+  // lane to draw. The dice-and-Roll chip links a lane to Roll: while Roll is held, linked lanes
+  // record a new random line where the playhead passes (dashed until it's written).
+  const LOCK_PC = [1, 4, 7, 10, 2, 5, 8, 11]; // lane colours: note colours, by uid
+  const CC_NAMES = { 1: 'Mod wheel', 2: 'Breath', 7: 'Volume', 10: 'Pan', 11: 'Expression', 71: 'Resonance', 72: 'Release',
+    73: 'Attack', 74: 'Brightness', 75: 'Decay', 76: 'Vibrato rate', 77: 'Vibrato depth', 91: 'Reverb', 93: 'Chorus' };
+  const LOCK_CCS = [74, 71, 1, 73, 72, 75, 10, 11, 91, 93, 76, 77];
+  const CELL_CHARS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
+  const cellCode = {};
+  for (let i = 0; i < 64; i++) cellCode[CELL_CHARS[i]] = i;
+  function decodeCells(text, count) {
+    const out = new Float32Array(count);
+    for (let i = 0; i < count; i++) {
+      const hi = cellCode[text[i * 2]], lo = cellCode[text[i * 2 + 1]];
+      out[i] = hi == null ? 0.5 : (hi * 64 + (lo || 0)) / 4095;
+    }
+    return out;
+  }
+  const locksState = () => (S && S.locks) || { lanes: [], write: 1, max: 8, maxSteps: 32, cellsPerStep: 8, synthTargets: false };
+  const lockTargets = () => (S.synth && locksState().synthTargets ? S.synth.modTargets.filter((t) => t.id !== 'scene_pos') : []);
+  function lockLabel(target) {
+    if (target.startsWith('cc:')) {
+      const n = +target.slice(3);
+      return 'CC ' + n + (CC_NAMES[n] ? ' ' + CC_NAMES[n] : '');
+    }
+    const id = target.slice(6);
+    const t = S.synth && S.synth.modTargets.find((x) => x.id === id);
+    return t ? t.label : id;
+  }
+  const lockValueText = (target, v) => (target.startsWith('cc:') ? String(Math.round(v * 127)) : Math.round(v * 100) + '%');
+
+  const lockViews = new Map(); // uid -> view
+  let lockOrder = '';
+  // the lanes' playhead: from tick events, moved on smoothly between them
+  const lockClock = { step: -1, at: 0, dur: 125 };
+  // a drawing in progress (and until the engine's echo arrives): uid -> cells
+  const lockLocal = new Map();
+  const lockRangeLocal = new Map();
+
+  function lockHead(l) {
+    if (!S || S.transport === 'stopped' || lockClock.step < 0) return null;
+    const frac = S.transport === 'playing' ? Math.min(0.999, (performance.now() - lockClock.at) / lockClock.dur) : 0;
+    return ((lockClock.step % l.length) + l.length) % l.length + frac;
+  }
+  function viewSteps() {
+    const longest = locksState().lanes.reduce((m, l) => Math.max(m, l.length), 0);
+    return longest > 16 ? 32 : 16;
+  }
+
+  function buildLockLane(uid) {
+    const root = el('div', 'lock-lane');
+    root.innerHTML =
+      '<button class="lock-edge" aria-label="Mute or unmute this lane"></button>' +
+      '<div class="lock-side">' +
+      '<div class="lock-row lock-head-row"><button class="lock-target" aria-haspopup="true"></button>' +
+      '<button class="icon-btn small lock-roll" aria-label="Draw a new random line">' + icons.random + '</button>' +
+      '<button class="icon-btn small lock-remove" aria-label="Remove this lane">' + icons.close + '</button></div>' +
+      '<div class="lock-row"><button class="chip small lock-link" title="Linked: holding Roll records new random lines into this lane">' + icons.dice + 'Roll</button>' +
+      '<button class="chip small lock-snap" title="Hold each step\u2019s value instead of gliding">Snap</button>' +
+      '<div class="lock-len" role="group" aria-label="Lane length in steps"><button class="dn" aria-label="Shorter">\u2212</button><b></b><button class="up" aria-label="Longer">+</button></div></div>' +
+      '<div class="lock-range" role="slider" aria-label="Range for random lines"><i></i><span><b class="lo"></b><b class="hi"></b></span></div>' +
+      '</div>' +
+      '<div class="lock-canvas"><canvas></canvas><span class="lock-readout" hidden></span></div>';
+    const lane = () => locksState().lanes.find((l) => l.uid === uid);
+    const set = (fields) => send('setLockLane', Object.assign({ uid }, fields));
+    $('.lock-edge', root).addEventListener('click', () => { const l = lane(); if (l) set({ on: !l.on }); });
+    $('.lock-target', root).addEventListener('click', (e) => openLockTargets(e.currentTarget, uid));
+    $('.lock-roll', root).addEventListener('click', () => send('rollLockLane', { uid }));
+    $('.lock-remove', root).addEventListener('click', () => send('removeLockLane', { uid }));
+    $('.lock-link', root).addEventListener('click', () => { const l = lane(); if (l) set({ linked: !l.linked }); });
+    $('.lock-snap', root).addEventListener('click', () => { const l = lane(); if (l) set({ snap: !l.snap }); });
+    $('.lock-len .dn', root).addEventListener('click', () => { const l = lane(); if (l) set({ length: Math.max(1, l.length - 1) }); });
+    $('.lock-len .up', root).addEventListener('click', () => { const l = lane(); if (l) set({ length: Math.min(locksState().maxSteps, l.length + 1) }); });
+
+    // range: one strip; drag whichever end is nearer
+    (() => {
+      const strip = $('.lock-range', root);
+      let grab = null;
+      const at = (e) => { const r = strip.getBoundingClientRect(); return clamp((e.clientX - r.left) / Math.max(1, r.width), 0, 1); };
+      const move = (e) => {
+        const l = lane();
+        if (!l || !grab) return;
+        const cur = lockRangeLocal.get(uid) || { min: l.min, max: l.max };
+        cur[grab] = at(e);
+        if (cur.min > cur.max) { const t = cur.min; cur.min = cur.max; cur.max = t; grab = grab === 'min' ? 'max' : 'min'; }
+        lockRangeLocal.set(uid, cur);
+        set({ min: cur.min, max: cur.max });
+        drawLocks();
+      };
+      strip.addEventListener('pointerdown', (e) => {
+        const l = lane();
+        if (!l) return;
+        strip.setPointerCapture(e.pointerId);
+        const v = at(e);
+        grab = Math.abs(v - l.min) < Math.abs(v - l.max) ? 'min' : 'max';
+        move(e);
+      });
+      strip.addEventListener('pointermove', move);
+      const end = () => { grab = null; setTimeout(() => { lockRangeLocal.delete(uid); drawLocks(); }, 300); };
+      strip.addEventListener('pointerup', end);
+      strip.addEventListener('pointercancel', end);
+    })();
+
+    // drawing: drag across the line; Snap draws whole steps
+    const wrap = $('.lock-canvas', root);
+    const canvas = $('canvas', wrap);
+    const readout = $('.lock-readout', wrap);
+    let draw = null; // { last: {x, v}, lo, hi }
+    const PAD = 6;
+    const locate = (e) => {
+      const r = canvas.getBoundingClientRect();
+      return {
+        x: ((e.clientX - r.left) / Math.max(1, r.width)) * viewSteps(),
+        v: clamp(1 - (e.clientY - r.top - PAD) / Math.max(1, r.height - PAD * 2), 0, 1),
+      };
+    };
+    let sendQueued = false;
+    const flush = () => {
+      sendQueued = false;
+      const cells = lockLocal.get(uid);
+      if (!draw || !cells || draw.lo > draw.hi) return;
+      send('drawLock', { uid, from: draw.lo, values: Array.from(cells.slice(draw.lo, draw.hi + 1), (v) => Math.round(v * 4095) / 4095) });
+      draw.lo = Infinity;
+      draw.hi = -Infinity;
+    };
+    const paint = (from, to) => {
+      const l = lane();
+      const cells = lockLocal.get(uid);
+      if (!l || !cells) return;
+      const cps = locksState().cellsPerStep, n = l.length * cps;
+      const a = from.x <= to.x ? from : to, b = from.x <= to.x ? to : from;
+      let c0 = Math.floor(a.x * cps), c1 = Math.floor(b.x * cps);
+      for (let c = Math.max(0, c0); c <= Math.min(n - 1, c1); c++) {
+        const t = c1 > c0 ? (c - c0) / (c1 - c0) : 1;
+        const v = a.v + (b.v - a.v) * t;
+        const first = l.snap ? Math.floor(c / cps) * cps : c;
+        const last = l.snap ? first + cps - 1 : c;
+        for (let k = first; k <= last; k++) cells[k] = v;
+        draw.lo = Math.min(draw.lo, first);
+        draw.hi = Math.max(draw.hi, last);
+      }
+      readout.hidden = false;
+      readout.textContent = lockValueText(l.target, to.v);
+      if (!sendQueued) { sendQueued = true; requestAnimationFrame(flush); }
+      drawLockCanvas(uid);
+    };
+    wrap.addEventListener('pointerdown', (e) => {
+      const l = lane();
+      if (!l) return;
+      const p = locate(e);
+      if (p.x >= l.length) return; // past the lane's end
+      wrap.setPointerCapture(e.pointerId);
+      lockLocal.set(uid, decodeCells(l.cells, locksState().maxSteps * locksState().cellsPerStep));
+      draw = { last: p, lo: Infinity, hi: -Infinity, uid };
+      paint(p, p);
+    });
+    wrap.addEventListener('pointermove', (e) => {
+      if (!draw) return;
+      const p = locate(e);
+      paint(draw.last, p);
+      draw.last = p;
+    });
+    const end = () => {
+      if (!draw) return;
+      flush();
+      draw = null;
+      readout.hidden = true;
+      ui.lockEchoPending = uid; // keep the local line until the engine's state comes back
+    };
+    wrap.addEventListener('pointerup', end);
+    wrap.addEventListener('pointercancel', end);
+
+    return { root, canvas, wrap, lane };
+  }
+
+  function drawLockCanvas(uid) {
+    const view = lockViews.get(uid);
+    const l = view && view.lane();
+    if (!l) return;
+    const { canvas, wrap } = view;
+    const dpr = window.devicePixelRatio || 1;
+    const w = wrap.clientWidth, h = wrap.clientHeight;
+    if (!w || !h) return;
+    if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
+      canvas.width = Math.round(w * dpr);
+      canvas.height = Math.round(h * dpr);
+    }
+    const g = canvas.getContext('2d');
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    g.clearRect(0, 0, w, h);
+    const L = locksState();
+    const steps = viewSteps(), cps = L.cellsPerStep, n = l.length * cps;
+    const col = S.colours[LOCK_PC[l.uid % LOCK_PC.length]];
+    const PAD = 6;
+    const X = (x) => (x / steps) * w;
+    const Y = (v) => PAD + (1 - v) * (h - PAD * 2);
+    const cells = lockLocal.get(uid) || decodeCells(l.cells, L.maxSteps * cps);
+    const valueAt = (arr, x) => {
+      if (l.snap) return arr[(Math.floor(x) * cps) % n];
+      const c = x * cps, i0 = Math.floor(c) % n, f = c - Math.floor(c);
+      return arr[i0] + (arr[(i0 + 1) % n] - arr[i0]) * f;
+    };
+
+    // step grid; past the lane's end: shaded, with the loop's repeats faint
+    for (let i = 0; i < steps; i++) {
+      g.fillStyle = i % 4 === 0 ? 'rgba(255,255,255,0.06)' : 'rgba(255,255,255,0.03)';
+      g.fillRect(X(i) + 1, 0, X(1) - 2, h);
+    }
+    const end = X(l.length);
+    if (l.length < steps) {
+      g.fillStyle = 'rgba(20,20,20,0.55)';
+      g.fillRect(end, 0, w - end, h);
+      g.strokeStyle = 'rgba(255,245,225,0.45)';
+      g.lineWidth = 1.5;
+      g.beginPath(); g.moveTo(end, 0); g.lineTo(end, h); g.stroke();
+    }
+    const range = lockRangeLocal.get(uid) || l;
+    g.fillStyle = col;
+    g.globalAlpha = 0.08;
+    g.fillRect(0, Y(range.max), end, Y(range.min) - Y(range.max));
+    g.globalAlpha = 1;
+
+    const trace = (arr, from, to, off) => {
+      g.beginPath();
+      for (let px = X(from); px <= X(to) + 0.5; px += 1.5) {
+        const x = Math.min((px / w) * steps, to - 1e-6) - off;
+        const y = Y(valueAt(arr, x));
+        px === X(from) ? g.moveTo(px, y) : g.lineTo(px, y);
+      }
+    };
+    trace(cells, 0, l.length, 0);
+    g.lineTo(end, h); g.lineTo(0, h); g.closePath();
+    g.fillStyle = col; g.globalAlpha = 0.16; g.fill(); g.globalAlpha = 1;
+    trace(cells, 0, l.length, 0);
+    g.strokeStyle = col; g.lineWidth = 2.5; g.lineJoin = 'round'; g.stroke();
+    for (let off = l.length; off < steps; off += l.length) {
+      trace(cells, off, Math.min(steps, off + l.length), off);
+      g.strokeStyle = col; g.globalAlpha = 0.3; g.lineWidth = 1.5; g.stroke(); g.globalAlpha = 1;
+    }
+    // recording: the new line, dashed, that the playhead is writing in
+    if (l.ghost) {
+      const ghost = decodeCells(l.ghost, L.maxSteps * cps);
+      trace(ghost, 0, l.length, 0);
+      g.setLineDash([3, 4]); g.strokeStyle = col; g.globalAlpha = 0.75; g.lineWidth = 1.5; g.stroke();
+      g.setLineDash([]); g.globalAlpha = 1;
+    }
+    const head = lockHead(l);
+    if (head != null) {
+      g.strokeStyle = 'rgba(255,245,225,0.85)';
+      g.lineWidth = 1.5;
+      g.beginPath(); g.moveTo(X(head), 0); g.lineTo(X(head), h); g.stroke();
+      g.beginPath(); g.arc(X(head), Y(valueAt(cells, head)), 4, 0, Math.PI * 2);
+      g.fillStyle = '#fff5e1'; g.fill();
+    }
+  }
+
+  function drawLocks() {
+    const L = locksState();
+    const lanesEl = $('#lock-lanes');
+    const order = L.lanes.map((l) => l.uid).join(',');
+    if (order !== lockOrder) {
+      lockOrder = order;
+      lanesEl.innerHTML = '';
+      const keep = new Map();
+      L.lanes.forEach((l) => {
+        const view = lockViews.get(l.uid) || buildLockLane(l.uid);
+        keep.set(l.uid, view);
+        lanesEl.appendChild(view.root);
+      });
+      lockViews.clear();
+      keep.forEach((v, k) => lockViews.set(k, v));
+      if (!L.lanes.length) {
+        const empty = el('div', 'lock-empty', '<div>Lanes move a ' + (L.synthTargets ? 'synth setting or send a MIDI CC' : 'MIDI CC') +
+          ' as the sequence plays, each over its own length.</div>');
+        const add = el('button', 'chip solid', 'Add a lane');
+        add.addEventListener('click', () => send('addLockLane'));
+        empty.appendChild(add);
+        lanesEl.appendChild(empty);
+      }
+    }
+    $('#lock-add').disabled = L.lanes.length >= L.max;
+    $('#lock-hint').innerHTML = L.lanes.length ? 'Hold <b>Roll</b> to record new lines into the lanes linked to it' : '';
+    $$('#lock-write button').forEach((b) => b.classList.toggle('is-on', Math.abs(+b.dataset.v - L.write) < 0.01));
+    L.lanes.forEach((l) => {
+      const view = lockViews.get(l.uid);
+      const root = view.root;
+      root.style.setProperty('--c', S.colours[LOCK_PC[l.uid % LOCK_PC.length]]);
+      root.classList.toggle('is-off', !l.on);
+      const target = $('.lock-target', root);
+      target.textContent = lockLabel(l.target);
+      target.classList.toggle('is-dead', l.live === false);
+      target.title = l.live === false ? 'Synth settings only move in the standalone app' : '';
+      $('.lock-link', root).classList.toggle('is-on', l.linked);
+      $('.lock-snap', root).classList.toggle('is-on', l.snap);
+      $('.lock-len b', root).textContent = l.length;
+      const range = lockRangeLocal.get(l.uid) || l;
+      const bar = $('.lock-range i', root);
+      bar.style.left = range.min * 100 + '%';
+      bar.style.width = (range.max - range.min) * 100 + '%';
+      $('.lock-range .lo', root).textContent = lockValueText(l.target, range.min);
+      $('.lock-range .hi', root).textContent = lockValueText(l.target, range.max);
+      drawLockCanvas(l.uid);
+    });
+  }
+
+  // while playing, the playheads move between ticks
+  (function animateLocks() {
+    if (S && ui.view === 'locks' && S.transport === 'playing') lockViews.forEach((_, uid) => drawLockCanvas(uid));
+    requestAnimationFrame(animateLocks);
+  })();
+  if (window.ResizeObserver) new ResizeObserver(() => { if (S && ui.view === 'locks') drawLocks(); }).observe($('#lock-lanes'));
+
+  $('#lock-add').addEventListener('click', () => send('addLockLane'));
+  $('#lock-write').addEventListener('click', (e) => {
+    const b = e.target.closest('button');
+    if (b) send('setLockWrite', { amount: +b.dataset.v });
+  });
+
+  function openLockTargets(anchor, uid) {
+    openPopover(anchor, (root) => {
+      root.classList.add('model-menu', 'lock-menu');
+      const lane = locksState().lanes.find((l) => l.uid === uid);
+      if (!lane) return;
+      const used = new Set(locksState().lanes.map((l) => l.target));
+      const pick = (target) => { closePopover(); send('setLockLane', { uid, target }); };
+      const group = (title, items) => {
+        root.appendChild(el('div', 'label', title));
+        const row = root.appendChild(el('div', 'model-row'));
+        items.forEach(([target, label]) => {
+          const b = row.appendChild(el('button', 'chip small' + (target === lane.target ? ' is-on' : used.has(target) ? ' is-used' : '')));
+          b.textContent = label;
+          b.addEventListener('click', () => pick(target));
+        });
+      };
+      const synth = lockTargets().map((t) => ['synth:' + t.id, t.label]);
+      const ccs = LOCK_CCS.map((n) => ['cc:' + n, lockLabel('cc:' + n)]);
+      const surprise = root.appendChild(el('button', 'chip small', icons.dice + 'Surprise me'));
+      surprise.style.alignSelf = 'flex-start';
+      surprise.style.display = 'inline-flex';
+      surprise.style.gap = '4px';
+      surprise.addEventListener('click', () => {
+        const pool = (synth.length ? synth : ccs).map((x) => x[0]);
+        const fresh = pool.filter((t) => !used.has(t));
+        const from = fresh.length ? fresh : pool;
+        pick(from[Math.floor(Math.random() * from.length)]);
+      });
+      if (synth.length) group('Synth', synth);
+      group('MIDI CC (output channel)', ccs);
+      const row = el('form', 'menu-row', '<input type="number" min="0" max="127" inputmode="numeric" placeholder="Any CC, 0\u2013127" aria-label="CC number"><button class="chip solid" type="submit">Use</button>');
+      row.addEventListener('submit', (ev) => {
+        ev.preventDefault();
+        const n = Math.round(+$('input', row).value);
+        if ($('input', row).value !== '' && n >= 0 && n <= 127) pick('cc:' + n);
+      });
+      root.appendChild(row);
+    });
+  }
 
   // The range strip shows all 128 MIDI notes as keys; note n fills [n/128, (n+1)/128) of the width.
   const notePct = (n) => (n / 128) * 100 + '%';
@@ -1778,6 +2140,9 @@
 
   bridge.on('state', (state) => {
     S = state;
+    if (ui.lockEchoPending != null) { lockLocal.delete(ui.lockEchoPending); ui.lockEchoPending = null; }
+    if (S.transport === 'stopped') lockClock.step = -1;
+    else if (lockClock.step < 0 && S.lockStep >= 0) lockClock.step = S.lockStep;
     if (S.transport === 'stopped') ui.playedPc = -1;
     render();
   });
@@ -1788,6 +2153,12 @@
     S.steps[t.step].cur = t.sub;
     ui.playedPc = t.note >= 0 ? t.note % 12 : -1;
     if (S.followStep) ui.page = Math.floor(t.step / 8);
+    if (t.lockStep != null) {
+      const now = performance.now();
+      if (t.lockStep === lockClock.step + 1 && now - lockClock.at < 4000) lockClock.dur = Math.max(20, now - lockClock.at);
+      lockClock.step = t.lockStep;
+      lockClock.at = now;
+    }
     render();
   });
 

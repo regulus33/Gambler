@@ -89,6 +89,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, [tabindex]:focu
 .icon-btn.small { width: 28px; height: 28px; font-size: 11px; }
 
 .preset { display: flex; align-items: center; min-width: 0; }
+.bar > .preset { flex: none; } /* the scene slider gives way first */
 .preset-name {
   display: flex; align-items: center; gap: 6px; height: calc(var(--bar-h) - 8px); max-height: 34px;
   padding: 0 8px 0 12px; border: 1.5px solid var(--line); border-radius: var(--r);
@@ -204,7 +205,8 @@ button:focus-visible, input:focus-visible, select:focus-visible, [tabindex]:focu
 .roll-panel canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; cursor: crosshair; }
 .view-melody .roll-panel { display: block; }
 .view-melody .scale-panel, .view-melody .side { display: none; }
-.view-seg button { padding: 5px 10px; }
+.view-seg { flex: none; }
+.view-seg button { padding: 5px clamp(6px, 0.8vw, 10px); }
 
 /* ------------------------------------------------------------ cycle lane */
 .lane { display: flex; align-items: stretch; gap: var(--gap); min-width: 0; }
@@ -372,13 +374,17 @@ legend { padding: 14px 0 6px; font-size: 10px; font-weight: 700; letter-spacing:
    Two rows of knobs need about 250px. Below ~780px (iPad mini landscape) the synth takes the pads' place; below
    ~520px (and in short, wide windows) it takes everything under the header. */
 @media (max-height: 780px) and (min-aspect-ratio: 1/1) {
-  .view-synth .app { grid-template-rows: var(--bar-h) minmax(0, 1fr) var(--range-h) var(--lane-h) var(--actions-h); }
-  .view-synth .pads { display: none; }
+  .view-synth .app, .view-locks .app { grid-template-rows: var(--bar-h) minmax(0, 1fr) var(--range-h) var(--lane-h) var(--actions-h); }
+  .view-synth .pads, .view-locks .pads { display: none; }
 }
 @media (max-height: 520px) and (min-aspect-ratio: 1/1), (min-aspect-ratio: 26/10) {
   .view-synth .app { grid-template-rows: var(--bar-h) minmax(0, 1fr); }
   .view-synth .upper { display: flex; }
   .view-synth .range-row, .view-synth .lane, .view-synth .pads, .view-synth .actions { display: none; }
+  /* the locks keep the actions row: Roll is what records into them */
+  .view-locks .app { grid-template-rows: var(--bar-h) minmax(0, 1fr) var(--actions-h); }
+  .view-locks .upper { display: flex; }
+  .view-locks .range-row, .view-locks .lane, .view-locks .pads { display: none; }
 }
 
 /* ------------------------------------------------------------ roomy: full-size iPad and desktop windows */
@@ -421,6 +427,7 @@ legend { padding: 14px 0 6px; font-size: 10px; font-weight: 700; letter-spacing:
   .range-row { height: 88px; }
   .upper { container-type: normal; }
   .view-synth .synth-panel { height: clamp(336px, 33vh, 460px); flex: none; }
+  .view-locks .locks-panel { height: clamp(320px, 36vh, 520px); flex: none; }
   .lane { flex-wrap: wrap; }
   .cycle { flex: 1 0 100%; order: 3; height: 44px; }
   .lane-title { flex-direction: row; align-items: center; width: auto; gap: 8px; }
@@ -554,7 +561,7 @@ legend { padding: 14px 0 6px; font-size: 10px; font-weight: 700; letter-spacing:
 .env-line { fill: none; stroke: var(--c, var(--cream)); stroke-width: 2; vector-effect: non-scaling-stroke; }
 .env-fill { fill: var(--c, var(--cream)); opacity: 0.18; }
 /* the A/B scene slider in the synth header */
-.scene { display: flex; align-items: center; gap: 6px; flex: 0 1 220px; min-width: 120px; }
+.scene { display: flex; align-items: center; gap: 6px; flex: 0 1 220px; min-width: 100px; }
 .scene-end { flex: none; width: 30px; height: 30px; padding: 0; justify-content: center; font-weight: 800; position: relative; }
 .scene-label { display: inline-flex; align-items: center; justify-content: center; color: var(--mute); font-size: 13px; }
 .scene-end.is-on { background: var(--cream); border-color: var(--cream); color: var(--on-colour); }
@@ -657,4 +664,58 @@ legend { padding: 14px 0 6px; font-size: 10px; font-weight: 700; letter-spacing:
   .card-body { flex: none; flex-wrap: wrap; row-gap: 6px; }
   .card-body > .ctl { flex: 0 0 calc(25% - 8px); max-width: none; height: 86px; }
   .card-body > .model, .card-body > .env-graph { flex: 0 0 calc(50% - 8px); max-width: none; height: 64px; }
+}
+
+/* ------------------------------------------------------------ locks
+   Takes the upper area in the Locks view: a header, then up to eight lanes that scroll. Each lane is
+   a colour edge (tap: mute), its settings, and the line, drawn across 16 steps (32 if a lane is longer). */
+.locks-panel { display: none; flex: 1; min-width: 0; min-height: 0; flex-direction: column; gap: var(--gap); }
+.view-locks .locks-panel { display: flex; }
+.view-locks .app { grid-template-columns: minmax(0, 1fr); }
+.view-locks .scale-panel, .view-locks .side, .view-locks .roll-panel { display: none; }
+
+.locks-head { flex: none; display: flex; align-items: center; gap: 10px; min-width: 0; }
+#lock-add { display: inline-flex; align-items: center; gap: 4px; color: var(--ink); }
+#lock-add .icon { width: 1.1em; height: 1.1em; }
+.locks-hint { min-width: 0; color: var(--mute); font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.locks-hint b { color: var(--ink); }
+
+.lock-lanes { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; overscroll-behavior: contain; }
+.lock-empty { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; color: var(--mute); text-align: center; padding: 12px; border: 1.5px dashed var(--line); border-radius: var(--r); }
+.lock-lane {
+  flex: 1 0 auto; min-height: clamp(84px, 13vh, 112px); max-height: 170px; display: grid; grid-template-columns: 8px minmax(176px, 220px) minmax(0, 1fr); gap: 8px;
+  padding: 6px 6px 6px 0; background: var(--panel); border-radius: var(--r);
+}
+.lock-edge { background: var(--c); border-radius: var(--r) 0 0 var(--r); margin: -6px 0; }
+.lock-lane.is-off .lock-edge { background: repeating-linear-gradient(180deg, var(--c) 0 6px, transparent 6px 12px); }
+.lock-lane.is-off .lock-side > :not(.lock-head-row), .lock-lane.is-off .lock-canvas { opacity: 0.4; }
+.lock-side { min-width: 0; display: flex; flex-direction: column; justify-content: space-between; gap: 4px; }
+.lock-row { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.lock-target {
+  flex: 1; min-width: 0; height: 26px; padding: 0 8px; border: 1.5px solid var(--line); border-radius: var(--r);
+  color: var(--c); font-weight: 700; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.lock-target.is-dead { color: var(--mute); text-decoration: line-through; }
+.lock-row .icon-btn.small { width: 26px; height: 26px; }
+.lock-row .icon-btn.small .icon { width: 1.3em; height: 1.3em; }
+.lock-link { display: inline-flex; align-items: center; gap: 3px; }
+.lock-link .icon { width: 1.2em; height: 1.2em; }
+.lock-link.is-on { background: var(--c); border-color: var(--c); color: var(--on-colour); }
+.lock-len { display: flex; align-items: center; height: 24px; margin-left: auto; border: 1.5px solid var(--line); border-radius: var(--r); }
+.lock-len button { width: 22px; height: 100%; color: var(--mute); font-weight: 800; }
+.lock-len b { min-width: 20px; text-align: center; font-size: 12px; font-variant-numeric: tabular-nums; }
+.lock-range { position: relative; height: 20px; border: 1.5px solid var(--line); border-radius: 4px; background: var(--raise); touch-action: none; cursor: ew-resize; overflow: hidden; }
+.lock-range i { position: absolute; top: 0; bottom: 0; background: var(--c); opacity: 0.4; }
+.lock-range span { position: absolute; inset: 0; display: flex; align-items: center; justify-content: space-between; padding: 0 6px; font-size: 10px; font-weight: 700; color: var(--ink); pointer-events: none; }
+.lock-canvas { position: relative; min-width: 0; touch-action: none; cursor: crosshair; }
+.lock-canvas canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.lock-readout { position: absolute; top: 4px; right: 6px; padding: 1px 6px; border-radius: 4px; background: rgba(0, 0, 0, 0.6); color: var(--cream); font-size: 11.5px; font-weight: 700; pointer-events: none; }
+.lock-menu .model-row .chip { color: var(--ink); }
+.lock-menu .model-row .chip.is-on { color: var(--on-colour); }
+.lock-menu .model-row .chip.is-used { color: var(--mute); }
+.popover.lock-menu { max-width: min(460px, calc(100vw - 32px)); }
+
+@media (max-aspect-ratio: 1/1) and (max-width: 560px) {
+  .locks-hint { display: none; }
+  .lock-lane { grid-template-columns: 8px minmax(150px, 170px) minmax(0, 1fr); }
 }

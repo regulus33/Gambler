@@ -87,6 +87,8 @@ private:
     std::atomic<bool> tickPending { false };
     std::atomic<bool> noteOffPending { false };
     std::atomic<int> presetCyclePending { 0 };
+    int lastGhostCount = 0;     // the lock lanes' recording, seen by flush()
+    bool wasRecording = false;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (UiBridge)
 };
