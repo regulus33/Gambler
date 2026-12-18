@@ -655,7 +655,7 @@
         });
         if (scope !== 'all') audition(s.selectedStep, s.steps[s.selectedStep].sel);
       },
-      clear({ scope }) {
+      clear({ scope, from, count }) {
         pushUndo();
         const wipe = (i) => { // capturing B: rests in B only (the cycle length is shared)
           if (!capturing()) { s.steps[i] = makeStep(-1); return; }
@@ -667,6 +667,9 @@
           for (let i = 0; i < s.length; i++) wipe(i);
         } else if (scope === 'page') {
           for (let i = s.page * 8; i < s.page * 8 + 8; i++) wipe(i);
+        } else if (scope === 'steps') {
+          const a = clamp(from | 0, 0, MAX_STEPS);
+          for (let i = a; i < Math.min(MAX_STEPS, a + (count | 0)); i++) wipe(i);
         } else {
           const st = s.steps[s.selectedStep];
           writeNote(st, st.sel, -1);

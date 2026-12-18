@@ -50,6 +50,7 @@
 //   setLength {length}               roll {on}     setPage {page}  (which 8 steps are visible)
 //   nudge {dir}  duplicate  shuffle  randomize {scope}  clear {scope}  undo
 //                                    scope: 'step' | 'page' (clear only) | 'all'
+//                                    clear also takes scope 'steps' with {from, count}: those steps (the phone's 16-step page)
 //   setScaleNote {pc, on}            setRange {index, min, max}  addRange  removeRange {index}
 //   setProbPercent {percent}         setChance {step, chance, undo}  undo: true on the first change of a gesture
 //                                    While capturing B, notes, chance and the Roll odds change scene B (setNote,

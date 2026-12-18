@@ -43,6 +43,12 @@
     sound: svg('<path d="M4 9v6h4l5 4V5L8 9H4zM16.5 8.5a5 5 0 0 1 0 7"/>'),
     close: svg('<path d="M6 6l12 12M18 6 6 18"/>'),
     plus: svg('<path d="M12 5v14M5 12h14"/>'),
+    // phone tab bar
+    tabSteps: svg('<rect x="3.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.5"/>'),
+    tabScale: svg('<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16M15 4v16"/>'),
+    tabMelody: svg('<path d="M4 6h6M10 10h7M7 14h5M13 18h7"/>'),
+    tabSynth: svg('<circle cx="12" cy="12" r="8"/><path d="M12 12l4-4"/>'),
+    tabLocks: svg('<path d="M3 16c3-8 5-8 7-2s4 6 6-2 3-6 5-4"/>'),
   };
 
   // ---- Piano keys: the original Figma outlines, as SVG path data ----

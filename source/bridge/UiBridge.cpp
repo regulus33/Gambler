@@ -511,6 +511,15 @@ void UiBridge::handleAction (const juce::String& action, const juce::var& payloa
         pushUndo();
         const auto scope = payload["scope"].toString();
         if (scope == "all") clearAll();
+        else if (scope == "steps") { // a run of steps: the phone shows 16 a page
+            const int from = juce::jlimit (0, ParamConstants::MAX_STEPS, intOf (payload, "from"));
+            const int to = juce::jmin (ParamConstants::MAX_STEPS, from + juce::jlimit (0, ParamConstants::MAX_STEPS, intOf (payload, "count")));
+            for (int i = from; i < to; ++i) {
+                for (int n = 0; n < ParamConstants::MAX_SUBSTEPS; ++n)
+                    state.setEditStepNote (i, n, -1); // in scene B while capturing it
+                state.setEditStepChance (i, 100);
+            }
+        }
         else pulseParam (scope == "page" ? P::CLEAR_WINDOW : P::CLEAR_STEP);
     }
     else if (action == "undo") {

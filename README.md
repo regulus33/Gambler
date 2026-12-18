@@ -36,7 +36,7 @@ Gambler makes no sound of its own: it plays your synths. Load it as a MIDI plugi
 
 | | Area | What it does |
 |---|---|---|
-| **1** | **Top bar** | Presets (‹ › to step through, tap the name to save or load). **Scale / Melody** switches the upper half. Drag the tempo up or down; **1/16** sets the step size. Play/pause, stop, and **⋯** for *Export MIDI file*, *MIDI learn*, *Settings* and *Report a bug*. |
+| **1** | **Top bar** | Presets (‹ › to step through, tap the name to save or load). **Scale / Melody** switches the upper half. Drag the tempo up or down; **1/16** sets the step size. Play/pause, stop, and **⋯** for *Export MIDI file*, *MIDI learn*, *Settings*, *Chaos* (a random synth sound, mod matrix and lock lanes, with an undo in the message that pops up) and *Report a bug*. |
 | **2** | **Scale keys** | The notes Gambler is allowed to play. With **Latch** on, tap a key to add or remove it; with Latch off, a key is only in the scale while you hold it. |
 | **3** | **Range strip** | A keyboard of every MIDI note with the note range on it. Drag the range to move it, drag an edge to resize it, pinch to widen or narrow it, or tap anywhere to jump it there; **+** adds up to three ranges. **Chord off / Span / Exact** lets a chord on MIDI input set the range. **Bake** writes the scale and range into the notes as they are made, so later changes leave them alone; with Bake off, the scale and range apply as notes play. |
 | **4** | **Steps overview** | All 64 steps at a glance, showing the rows in use plus one spare. Tap a row to jump to that page, drag to set the sequence length, double-tap to move the playhead. The **Roll** slider below sets how many rolled steps get a note rather than a rest while Roll is held. |
@@ -44,7 +44,7 @@ Gambler makes no sound of its own: it plays your synths. Load it as a MIDI plugi
 | **6** | **Steps** | The 8 steps on the current page. Tap to select, drag up or down to change the note, swipe sideways to change page. Drag the bar along the bottom of a step sideways to set its chance (striped when below 100%); double-tap the bar to reset it. |
 | **7** | **Actions** | **Roll** (hold) plays random notes. **Nudge** rotates the whole sequence one step left or right, **Duplicate** doubles the sequence by copying it onto the end, **Shuffle** mixes the order of the steps, **Random** re-rolls one step or all of them, **Clear** empties the step or page, **Undo** takes it back. |
 
-The **Melody view** shows the same sequence as a piano roll. Drag a note to change it, drag across steps to draw, or drag the note names to scroll.
+The **Melody view** shows the same sequence as a piano roll. Drag a note to change it, drag across steps to draw, or drag the note names to scroll. **Zoom** shows only the page of steps the pads show; the strip along the top picks the page.
 
 ![Melody view](docs/images/melody-view.png)
 

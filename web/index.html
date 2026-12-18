@@ -42,7 +42,7 @@
   </header>
 
   <section class="upper">
-    <div id="roll" class="roll-panel"><canvas id="roll-canvas" aria-label="Melody. Drag a note to change it, drag across steps to draw, drag the note names to scroll"></canvas></div>
+    <div id="roll" class="roll-panel"><canvas id="roll-canvas" aria-label="Melody. Drag a note to change it, drag across steps to draw, drag the note names to scroll, tap the strip along the top to pick a page"></canvas><button id="roll-zoom" class="roll-zoom" aria-pressed="false" title="Show only the page of steps the pads show">Zoom</button></div>
     <div class="scale-panel">
       <div class="keys-wrap">
         <svg id="keys" class="keys" preserveAspectRatio="none" role="group" aria-label="Scale keys"></svg>
@@ -121,6 +121,16 @@
 
   <section id="pads" class="pads" aria-label="Steps"></section>
   <section id="actions" class="actions" aria-label="Sequence actions"></section>
+
+  <!-- Phone only: Roll and Undo in thumb reach (app.js moves them here), and the page tabs -->
+  <div id="thumb" class="thumb"></div>
+  <nav id="tabbar" class="tabbar" aria-label="Pages">
+    <button data-p="steps"><span data-icon="tabSteps"></span>Steps</button>
+    <button data-p="scale"><span data-icon="tabScale"></span>Scale</button>
+    <button data-p="melody"><span data-icon="tabMelody"></span>Melody</button>
+    <button data-p="synth" hidden><span data-icon="tabSynth"></span>Synth</button>
+    <button data-p="locks"><span data-icon="tabLocks"></span>Locks</button>
+  </nav>
 
 </div>
 

@@ -32,6 +32,20 @@
     ui.view = ['melody', 'synth', 'locks'].includes(saved) ? saved : 'scale';
   } catch (e) { /* storage unavailable */ }
 
+  // ---- phone: a layout of its own (one page at a time under a tab bar, 16 pads a page, Roll and
+  // Undo above the tabs). Same query as the phone rules in style.css.
+  const phoneMQ = window.matchMedia('(max-aspect-ratio: 1/1) and (max-width: 560px)');
+  const PHONE_PAGES = ['steps', 'scale', 'melody', 'synth', 'locks'];
+  ui.phonePage = 'steps';
+  try {
+    const saved = localStorage.getItem('gambler.phonePage');
+    if (PHONE_PAGES.includes(saved)) ui.phonePage = saved;
+  } catch (e) { /* storage unavailable */ }
+  const isPhone = () => phoneMQ.matches;
+  const padsPerPage = () => (isPhone() ? 16 : 8);
+  // The upper area's view. On a phone it follows the page tab (Steps and Scale both use 'scale').
+  const view = () => (isPhone() ? (['melody', 'synth', 'locks'].includes(ui.phonePage) ? ui.phonePage : 'scale') : ui.view);
+
   function remember(key, value) {
     try { localStorage.setItem(key, value); } catch (e) { /* storage unavailable */ }
   }
@@ -68,7 +82,7 @@
 
   // ---- pads
   const padsEl = $('#pads');
-  const pads = Array.from({ length: 8 }, (_, i) => {
+  const pads = Array.from({ length: 16 }, (_, i) => { // 8 a page, 16 on a phone
     const pad = el('div', 'pad', '<span class="pad-index"></span><span class="pad-note"></span><span class="pips"></span>' +
       '<span class="pad-chance" role="slider" aria-label="Chance this step plays"><b><i></i></b></span>');
     pad.dataset.learn = 'step-' + i;
@@ -102,7 +116,7 @@
   const pageDots = Array.from({ length: 8 }, (_, i) => {
     const dot = el('button', 'page-dot');
     dot.setAttribute('aria-label', 'Page ' + (i + 1));
-    dot.addEventListener('click', () => { ui.page = i; render(); });
+    dot.addEventListener('click', () => { ui.page = i * (padsPerPage() / 8); render(); });
     pagesEl.appendChild(dot);
     return dot;
   });
@@ -117,7 +131,8 @@
     { id: 'randomize-step', label: 'Random', hint: 'step', icon: 'random', run: () => send('randomize', { scope: 'step' }) },
     { id: 'randomize-all', label: 'Random', hint: 'all', icon: 'random', run: () => send('randomize', { scope: 'all' }) },
     { id: 'clear-step', label: 'Clear', hint: 'step', icon: 'clear', run: () => send('clear', { scope: 'step' }) },
-    { id: 'clear-page', label: 'Clear', hint: 'page', icon: 'clear', run: () => send('clear', { scope: 'page' }) },
+    { id: 'clear-page', label: 'Clear', hint: 'page', icon: 'clear',
+      run: () => (isPhone() ? send('clear', { scope: 'steps', from: ui.page * 8, count: 16 }) : send('clear', { scope: 'page' })) },
     { id: 'undo', label: 'Undo', icon: 'undo', run: () => send('undo') },
   ];
   const actionEls = {};
@@ -138,6 +153,18 @@
     }
   });
 
+  // On a phone, Roll and Undo move to the thumb row above the tabs; the other actions scroll in a row.
+  function placeForPhone() {
+    const phone = isPhone();
+    document.body.classList.toggle('is-phone', phone);
+    const thumb = $('#thumb');
+    if (phone && actionEls.roll.parentNode !== thumb) thumb.append(actionEls.roll, actionEls.undo);
+    if (!phone && actionEls.roll.parentNode === thumb) { $('#actions').prepend(actionEls.roll); $('#actions').append(actionEls.undo); }
+  }
+  placeForPhone();
+  const onPhoneChange = () => { placeForPhone(); render(); };
+  if (phoneMQ.addEventListener) phoneMQ.addEventListener('change', onPhoneChange); else phoneMQ.addListener(onPhoneChange);
+
   // ---- settings sheet statics
   const channelSel = $('#set-channel');
   for (let c = 1; c <= 16; c++) channelSel.appendChild(new Option(String(c), String(c)));
@@ -150,21 +177,34 @@
   });
 
   // ================================================================ render
+  // A full render redraws everything. The playhead's events (tick, noteOff) ask for a light one, which
+  // skips the synth and lock panels: they don't change with the playhead (the lanes animate on their own).
   let renderQueued = false;
-  function render() {
+  let fullPending = false;
+  function render(light) {
+    if (!light) fullPending = true;
     if (renderQueued || !S) return;
     renderQueued = true;
     requestAnimationFrame(() => {
       renderQueued = false;
-      draw();
+      const full = fullPending;
+      fullPending = false;
+      draw(full);
+      runLockAnimation();
     });
   }
+  // DOM writes only when the value changes: most redraws change little, and an innerHTML write
+  // always rebuilds the nodes (and the layout around them).
+  const setHTML = (node, html) => { if (node.__html !== html) { node.__html = html; node.innerHTML = html; } };
+  const setClass = (node, cls) => { if (node.className !== cls) node.className = cls; };
 
   const shownSub = (st) => clamp(st.cur, 0, st.count - 1);
 
-  function draw() {
+  function draw(full) {
     const len = ui.lenPreview != null ? ui.lenPreview : S.length;
+    const pp = padsPerPage() / 8; // engine pages (of 8 steps) on screen at once
     ui.page = clamp(ui.page, 0, Math.min(7, Math.floor(S.length / 8)));
+    ui.page -= ui.page % pp;
     if (ui.page !== ui.sentPage) {
       ui.sentPage = ui.page; // MIDI-mapped step buttons act on the visible page
       send('setPage', { page: ui.page });
@@ -211,22 +251,21 @@
 
     // ---- overview grid: only the rows the sequence uses, plus one spare row to drag the length into
     // (frozen while a length drag is in progress, so cells don't move under the finger)
-    const rows = ui.gridRows || Math.min(8, Math.max(Math.ceil(S.length / 8) + 1, ui.page + 1));
+    const rows = ui.gridRows || Math.min(8, Math.max(Math.ceil(S.length / 8) + 1, ui.page + pp));
     gridEl.style.setProperty('--rows', rows);
     cells.forEach((cell, i) => {
       cell.hidden = i >= rows * 8;
       const st = S.steps[i];
       const ghost = i >= len;
       const note = st.notes[shownSub(st)];
-      cell.className = 'seq-cell' +
+      setClass(cell, 'seq-cell' +
         (ghost ? ' is-ghost' : note < 0 ? ' is-rest' : '') +
         (i === S.selectedStep ? ' is-selected' : '') +
-        (!ghost && playing && i === S.currentStep ? ' is-playing' : '');
+        (!ghost && playing && i === S.currentStep ? ' is-playing' : ''));
       cell.style.setProperty('--c', !ghost && note >= 0 ? S.colours[note % 12] : '');
     });
-    const pageCell = cells[ui.page * 8];
-    pageFrame.style.top = pageCell.offsetTop - 2 + 'px';
-    pageFrame.style.height = pageCell.offsetHeight + 4 + 'px';
+    // the frame is placed on the grid's rows, so it follows them as they grow and shrink
+    pageFrame.style.gridRow = ui.page + 1 + ' / span ' + pp;
 
     // ---- cycle lane
     $('#lane-step').textContent = 'Step ' + (S.selectedStep + 1);
@@ -237,38 +276,41 @@
       root.hidden = !isNote && !isAdd;
       if (root.hidden) return;
       const note = isNote ? selStep.notes[i] : -1;
-      root.className = 'slot' +
+      setClass(root, 'slot' +
         (isAdd ? ' is-add' : note < 0 ? ' is-rest' : '') +
         (isNote && selStep.nb && selStep.nb[i] ? ' in-b' : '') +
         (isNote && i === selStep.sel ? ' is-selected' : '') +
         (isNote && selStep.count > 1 ? ' can-remove' : '') +
-        (isNote && selStep.count > 1 && i === shownSub(selStep) ? ' is-cur' : '');
+        (isNote && selStep.count > 1 && i === shownSub(selStep) ? ' is-cur' : ''));
       root.style.setProperty('--c', note >= 0 ? S.colours[note % 12] : '');
-      slot.note.innerHTML = isAdd ? icons.plus : note >= 0 ? noteName(note) : '\u2013';
+      setHTML(slot.note, isAdd ? icons.plus : note >= 0 ? noteName(note) : '\u2013');
       root.setAttribute('aria-label', isAdd ? 'Add a note to this step\u2019s cycle' : 'Cycle note ' + (i + 1));
     });
 
     pageDots.forEach((dot, i) => {
-      dot.classList.toggle('has-steps', i * 8 < S.length);
-      dot.classList.toggle('is-current', i === ui.page);
+      dot.hidden = i * pp >= 8;
+      dot.classList.toggle('has-steps', i * pp * 8 < S.length);
+      dot.classList.toggle('is-current', i * pp === ui.page);
     });
     $('#len-val').textContent = len;
 
     // ---- pads
     pads.forEach((pad, i) => {
+      pad.root.hidden = i >= padsPerPage();
+      if (pad.root.hidden) return;
       const abs = ui.page * 8 + i;
       const st = S.steps[abs];
       const ghost = abs >= len;
       const editing = ui.drag && ui.drag.step === abs;
       const chancing = ui.chanceDrag === abs;
       const note = ghost ? -1 : st.notes[editing ? ui.drag.sub : shownSub(st)];
-      pad.root.className = 'pad' +
+      setClass(pad.root, 'pad' +
         (ghost ? ' is-ghost' : note < 0 ? ' is-rest' : '') +
         (abs === S.selectedStep && !ghost ? ' is-selected' : '') +
         (!ghost && playing && abs === S.currentStep ? ' is-playing' : '') +
         (editing ? ' is-dragging' : '') +
         (!ghost && st.nb ? ' in-b' : '') +
-        (!ghost && st.chance < 100 ? ' is-chancy' : '');
+        (!ghost && st.chance < 100 ? ' is-chancy' : ''));
       pad.root.style.setProperty('--c', note >= 0 ? S.colours[note % 12] : '');
       pad.index.textContent = abs + 1;
       pad.note.textContent = ghost ? '' : chancing ? (capturingB() ? 'B ' : '') + editChance(st) + '%' : note >= 0 ? noteName(note) : '\u2013';
@@ -278,9 +320,9 @@
       pad.chance.style.setProperty('--chance-b', ghost || st.chanceB == null ? '' : st.chanceB + '%');
       pad.chance.classList.toggle('has-b', !ghost && st.chanceB != null);
       pad.chance.setAttribute('aria-valuenow', ghost ? '' : editChance(st));
-      pad.pips.innerHTML = !ghost && st.count > 1
+      setHTML(pad.pips, !ghost && st.count > 1
         ? Array.from({ length: st.count }, (_, k) => '<i' + (k === shownSub(st) ? ' class="is-cur"' : '') + '></i>').join('')
-        : '';
+        : '');
     });
 
     // ---- actions
@@ -291,13 +333,23 @@
     // the Synth tab exists only where there's a synth (the standalone)
     $('#view-seg button[data-v="synth"]').hidden = !S.synth;
     if (ui.view === 'synth' && !S.synth) ui.view = 'scale';
-    document.body.classList.toggle('view-melody', ui.view === 'melody');
-    document.body.classList.toggle('view-synth', ui.view === 'synth');
-    document.body.classList.toggle('view-locks', ui.view === 'locks');
+    if (ui.phonePage === 'synth' && !S.synth) ui.phonePage = 'steps';
+    const v = view();
+    document.body.classList.toggle('view-melody', v === 'melody');
+    document.body.classList.toggle('view-synth', v === 'synth');
+    document.body.classList.toggle('view-locks', v === 'locks');
     $$('#view-seg button').forEach((b) => b.classList.toggle('is-on', b.dataset.v === ui.view));
-    if (ui.view === 'melody') roll.draw(len);
-    if (ui.view === 'synth') drawSynth();
-    if (ui.view === 'locks') drawLocks();
+    // phone: which page is showing, and its tab
+    PHONE_PAGES.forEach((p) => document.body.classList.toggle('phone-' + p, ui.phonePage === p));
+    $('#tabbar button[data-p="synth"]').hidden = !S.synth;
+    $$('#tabbar button').forEach((b) => {
+      const on = b.dataset.p === ui.phonePage;
+      b.classList.toggle('is-on', on);
+      if (on) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
+    });
+    if (v === 'melody') roll.draw(len);
+    if (v === 'synth' && full) drawSynth();
+    if (v === 'locks' && full) drawLocks();
 
     drawLearn();
     if (!$('#sheet').hidden) drawSettings();
@@ -1103,7 +1155,7 @@
       }
     }
     $('#lock-add').disabled = L.lanes.length >= L.max;
-    $('#lock-hint').innerHTML = L.lanes.length ? 'Hold <b>Roll</b> to record new lines into the lanes linked to it' : '';
+    setHTML($('#lock-hint'), L.lanes.length ? 'Hold <b>Roll</b> to record new lines into the lanes linked to it' : '');
     $$('#lock-write button').forEach((b) => b.classList.toggle('is-on', Math.abs(+b.dataset.v - L.write) < 0.01));
     L.lanes.forEach((l) => {
       const view = lockViews.get(l.uid);
@@ -1127,12 +1179,20 @@
     });
   }
 
-  // while playing, the playheads move between ticks
-  (function animateLocks() {
-    if (S && ui.view === 'locks' && S.transport === 'playing') lockViews.forEach((_, uid) => drawLockCanvas(uid));
-    requestAnimationFrame(animateLocks);
-  })();
-  if (window.ResizeObserver) new ResizeObserver(() => { if (S && ui.view === 'locks') drawLocks(); }).observe($('#lock-lanes'));
+  // while playing, the playheads move between ticks: a frame loop that runs only then
+  let lockAnimating = false;
+  function runLockAnimation() {
+    if (lockAnimating) return;
+    const wanted = () => S && view() === 'locks' && S.transport === 'playing' && lockViews.size > 0;
+    if (!wanted()) return;
+    lockAnimating = true;
+    (function frame() {
+      if (!wanted()) { lockAnimating = false; return; }
+      lockViews.forEach((_, uid) => drawLockCanvas(uid));
+      requestAnimationFrame(frame);
+    })();
+  }
+  if (window.ResizeObserver) new ResizeObserver(() => { if (S && view() === 'locks') drawLocks(); }).observe($('#lock-lanes'));
 
   $('#lock-add').addEventListener('click', () => send('addLockLane'));
   $('#lock-write').addEventListener('click', (e) => {
@@ -1376,7 +1436,7 @@
         if (t.step >= S.length) send('setLength', { length: t.step + 1 }); // tap an empty slot to extend up to it
         else send('selectStep', { step: t.step, audition: true });
       },
-      onSwipe: (dir) => { ui.page += dir; render(); },
+      onSwipe: (dir) => { ui.page += dir * (padsPerPage() / 8); render(); },
     });
 
     let wheelAcc = 0;
@@ -1704,6 +1764,7 @@
     const ctx = canvas.getContext('2d');
     const GUTTER = 48;   // note names
     const REST_H = 16;   // lane along the bottom for rests
+    const STRIP = 22;    // page strip along the top: the whole sequence, a segment per page of pads
     const MIN_ROW = 13;  // rows never get thinner than this; extra rows scroll
     const token = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
     const C = { panel: token('--panel'), raise: token('--raise'), line: token('--line'), ink: token('--ink'),
@@ -1711,6 +1772,15 @@
 
     let geo = null;
     let scroll = null; // index of the top visible row; null until first layout
+    // Zoom: show only the page of steps the pads show (8 on an iPad, 16 on a phone). On by default on a phone.
+    let zoom = isPhone();
+    try { const z = localStorage.getItem('gambler.rollZoom'); if (z != null) zoom = z === '1'; } catch (e) { /* storage unavailable */ }
+    const zoomBtn = $('#roll-zoom');
+    zoomBtn.addEventListener('click', () => {
+      zoom = !zoom;
+      remember('gambler.rollZoom', zoom ? '1' : '0');
+      render();
+    });
 
     // Rows: every note the engine allows right now (scale, ranges, a held chord),
     // plus any note already in the sequence.
@@ -1735,7 +1805,7 @@
 
       const rows = rowNotes(len);
       const index = new Map(rows.map((n, i) => [n, i]));
-      const gridH = h - REST_H;
+      const gridH = h - REST_H - STRIP;
       const visible = Math.max(1, Math.min(rows.length, Math.floor(gridH / MIN_ROW)));
       const maxScroll = Math.max(0, rows.length - visible);
       if (scroll == null) {
@@ -1746,8 +1816,10 @@
         scroll = used.length ? used[Math.floor(used.length / 2)] - Math.floor(visible / 2) : 0;
       }
       scroll = clamp(Math.round(scroll), 0, maxScroll);
-      const cols = Math.min(64, Math.max(16, Math.ceil(len / 8) * 8));
-      geo = { w, h, rows, index, gridH, visible, maxScroll, cols, len, rowH: gridH / visible, colW: (w - GUTTER) / cols };
+      const total = Math.min(64, Math.max(16, Math.ceil(len / 8) * 8)); // steps across the page strip
+      const cols = zoom ? padsPerPage() : total;                            // steps across the grid
+      const start = zoom ? ui.page * 8 : 0;
+      geo = { w, h, rows, index, gridH, visible, maxScroll, cols, start, total, len, rowH: gridH / visible, colW: (w - GUTTER) / cols };
     }
 
     function block(x, y, w, h, radius) {
@@ -1758,17 +1830,49 @@
     function draw(len) {
       if (!panel.clientWidth) return;
       layout(len);
-      const { w, h, rows, index, gridH, visible, cols, rowH, colW } = geo;
+      const { w, h, rows, index, gridH, visible, cols, start, total, rowH, colW } = geo;
+      const end = start + cols;
       const playing = S.transport !== 'stopped';
-      const colX = (col) => GUTTER + col * colW;
+      const colX = (col) => GUTTER + (col - start) * colW;
+      const T = STRIP; // the grid starts below the page strip
+      if (zoomBtn.getAttribute('aria-pressed') !== String(zoom)) zoomBtn.setAttribute('aria-pressed', String(zoom));
 
       ctx.clearRect(0, 0, w, h);
       ctx.fillStyle = C.panel;
       ctx.fillRect(0, 0, w, h);
 
-      // the eight steps the pads below are showing
-      ctx.fillStyle = C.raise;
-      ctx.fillRect(colX(ui.page * 8), 0, colW * 8, h);
+      // the page strip: the whole sequence, one segment per page of pads, the shown one filled
+      const perPage = padsPerPage();
+      const stripW = w - GUTTER - 4;
+      const segW = (stripW * perPage) / total;
+      const current = Math.floor((ui.page * 8) / perPage);
+      ctx.textBaseline = 'middle';
+      ctx.textAlign = 'center';
+      ctx.font = '600 10px Inter, system-ui, sans-serif';
+      for (let b = 0; b * perPage < total; b++) {
+        const x = GUTTER + 2 + b * segW;
+        const sw = Math.min(segW, GUTTER + 2 + stripW - x) - 3;
+        ctx.globalAlpha = b * perPage >= len ? 0.4 : 1;
+        ctx.fillStyle = b === current ? C.ink : C.raise;
+        block(x, 3, sw, T - 7, 4);
+        ctx.fill();
+        if (sw > 14) {
+          ctx.fillStyle = b === current ? C.bg : C.mute;
+          ctx.fillText(String(b + 1), x + sw / 2, T / 2 - 0.5);
+        }
+      }
+      ctx.globalAlpha = 1;
+      if (playing && S.currentStep >= 0 && S.currentStep < len) {
+        ctx.fillStyle = C.cream;
+        ctx.fillRect(Math.round(GUTTER + 2 + ((S.currentStep + 0.5) * stripW) / total) - 1, 1, 2, T - 3);
+      }
+      ctx.textAlign = 'left';
+
+      // the steps the pads below are showing (the whole grid when zoomed)
+      if (!zoom) {
+        ctx.fillStyle = C.raise;
+        ctx.fillRect(colX(ui.page * 8), T, colW * perPage, h - T);
+      }
 
       // rows and note names
       ctx.textBaseline = 'middle';
@@ -1777,12 +1881,12 @@
       if (!rows.length) {
         ctx.fillStyle = C.mute;
         ctx.textAlign = 'center';
-        ctx.fillText('No notes allowed: turn on scale keys or hold a chord', GUTTER + (w - GUTTER) / 2, gridH / 2);
+        ctx.fillText('No notes allowed: turn on scale keys or hold a chord', GUTTER + (w - GUTTER) / 2, T + gridH / 2);
         ctx.textAlign = 'left';
       }
       for (let v = 0; v < Math.min(visible, rows.length); v++) {
         const note = rows[scroll + v];
-        const y = v * rowH;
+        const y = T + v * rowH;
         if (note % 12 === 0) { ctx.fillStyle = 'rgba(255,255,255,0.045)'; ctx.fillRect(GUTTER, y, w - GUTTER, rowH); }
         ctx.fillStyle = S.colours[note % 12];
         ctx.fillRect(0, y + 1, 5, rowH - 2);
@@ -1795,33 +1899,33 @@
       }
 
       // column lines: faint per step, stronger per beat of four, strongest per page of eight
-      for (let col = 0; col <= cols; col++) {
+      for (let col = start; col <= end; col++) {
         ctx.fillStyle = C.line;
         ctx.globalAlpha = col % 8 === 0 ? 1 : col % 4 === 0 ? 0.6 : 0.25;
-        ctx.fillRect(Math.round(colX(col)) - 0.5, 0, 1, h);
+        ctx.fillRect(Math.round(colX(col)) - 0.5, T, 1, h - T);
       }
       ctx.globalAlpha = 1;
 
       // rest lane
       ctx.fillStyle = C.bg;
       ctx.globalAlpha = 0.55;
-      ctx.fillRect(GUTTER, gridH, w - GUTTER, REST_H);
+      ctx.fillRect(GUTTER, T + gridH, w - GUTTER, REST_H);
       ctx.globalAlpha = 1;
       ctx.fillStyle = C.mute;
-      ctx.fillText('rest', 10, gridH + REST_H / 2 + 0.5);
+      ctx.fillText('rest', 10, T + gridH + REST_H / 2 + 0.5);
 
       // playhead column
-      if (playing && S.currentStep >= 0 && S.currentStep < len) {
+      if (playing && S.currentStep >= start && S.currentStep < Math.min(len, end)) {
         ctx.fillStyle = C.cream;
         ctx.globalAlpha = 0.1;
-        ctx.fillRect(colX(S.currentStep), 0, colW, h);
+        ctx.fillRect(colX(S.currentStep), T, colW, h - T);
         ctx.globalAlpha = 1;
       }
 
       // notes: ghosts first so the solid "plays next" block sits on top
       const pad = Math.min(2, colW * 0.12);
       for (const pass of ['ghost', 'main']) {
-        for (let step = 0; step < len; step++) {
+        for (let step = start; step < Math.min(len, end); step++) {
           const st = S.steps[step];
           const shown = shownSub(st);
           for (let k = 0; k < st.count; k++) {
@@ -1835,7 +1939,7 @@
             if (note < 0) {
               if (!isMain) continue;
               ctx.fillStyle = C.rest;
-              block(x, gridH + 3, bw, REST_H - 6, 3);
+              block(x, T + gridH + 3, bw, REST_H - 6, 3);
               ctx.fill();
               if (selected) { ctx.strokeStyle = C.cream; ctx.lineWidth = 2; ctx.stroke(); }
               continue;
@@ -1847,9 +1951,9 @@
               ctx.fillStyle = S.colours[note % 12];
               const top = v < 0;
               ctx.beginPath();
-              ctx.moveTo(x + bw / 2, top ? 2 : gridH - 2);
-              ctx.lineTo(x + bw / 2 - 4, top ? 8 : gridH - 8);
-              ctx.lineTo(x + bw / 2 + 4, top ? 8 : gridH - 8);
+              ctx.moveTo(x + bw / 2, T + (top ? 2 : gridH - 2));
+              ctx.lineTo(x + bw / 2 - 4, T + (top ? 8 : gridH - 8));
+              ctx.lineTo(x + bw / 2 + 4, T + (top ? 8 : gridH - 8));
               ctx.fill();
               continue;
             }
@@ -1857,7 +1961,7 @@
             const isPlaying = isMain && playing && step === S.currentStep;
             ctx.globalAlpha = isMain ? 1 : 0.36;
             ctx.fillStyle = isPlaying ? C.cream : S.colours[note % 12];
-            block(x, v * rowH + 1.5, bw, rowH - 3, 3);
+            block(x, T + v * rowH + 1.5, bw, rowH - 3, 3);
             ctx.fill();
             ctx.globalAlpha = 1;
             if (selected) { ctx.strokeStyle = C.cream; ctx.lineWidth = 2; ctx.stroke(); }
@@ -1866,17 +1970,18 @@
       }
 
       // steps beyond the sequence length
-      if (len < cols) {
+      if (len < end) {
+        const x = colX(Math.max(len, start));
         ctx.fillStyle = C.bg;
         ctx.globalAlpha = 0.6;
-        ctx.fillRect(colX(len), 0, w - colX(len), h);
+        ctx.fillRect(x, T, w - x, h - T);
         ctx.globalAlpha = 1;
       }
 
       // more rows above or below
       ctx.fillStyle = C.mute;
-      if (scroll > 0) { ctx.beginPath(); ctx.moveTo(GUTTER - 12, 3); ctx.lineTo(GUTTER - 16, 9); ctx.lineTo(GUTTER - 8, 9); ctx.fill(); }
-      if (scroll < geo.maxScroll) { ctx.beginPath(); ctx.moveTo(GUTTER - 12, gridH - 3); ctx.lineTo(GUTTER - 16, gridH - 9); ctx.lineTo(GUTTER - 8, gridH - 9); ctx.fill(); }
+      if (scroll > 0) { ctx.beginPath(); ctx.moveTo(GUTTER - 12, T + 3); ctx.lineTo(GUTTER - 16, T + 9); ctx.lineTo(GUTTER - 8, T + 9); ctx.fill(); }
+      if (scroll < geo.maxScroll) { ctx.beginPath(); ctx.moveTo(GUTTER - 12, T + gridH - 3); ctx.lineTo(GUTTER - 16, T + gridH - 9); ctx.lineTo(GUTTER - 8, T + gridH - 9); ctx.fill(); }
     }
 
     // ---- gestures
@@ -1884,17 +1989,27 @@
       const r = canvas.getBoundingClientRect();
       const x = e.clientX - r.left;
       const y = e.clientY - r.top;
-      const row = clamp(Math.floor(y / geo.rowH), 0, geo.visible - 1);
+      const row = clamp(Math.floor((y - STRIP) / geo.rowH), 0, geo.visible - 1);
       return {
         y,
         gutter: x < GUTTER,
-        col: Math.floor((x - GUTTER) / geo.colW),
+        strip: y < STRIP ? stripStep(x) : null, // over the page strip: a step in the segment there
+        col: geo.start + Math.floor((x - GUTTER) / geo.colW),
         // null: over the grid but there are no rows to land on
-        note: y >= geo.gridH ? -1 : geo.rows.length ? geo.rows[scroll + row] : null,
+        note: y >= STRIP + geo.gridH ? -1 : geo.rows.length ? geo.rows[scroll + row] : null,
       };
     }
 
     let g = null;
+
+    // The page strip: which step is under x, and showing (and putting on the pads) the page holding one.
+    const stripStep = (x) => clamp(Math.floor(((x - GUTTER - 2) / (geo.w - GUTTER - 4)) * geo.total), 0, geo.total - 1);
+    function pickPage(step) {
+      const page = Math.floor(Math.min(step, Math.max(0, geo.len - 1)) / padsPerPage()) * (padsPerPage() / 8);
+      if (page === ui.page) return;
+      ui.page = page;
+      render();
+    }
 
     // Drawing: put the step's "plays next" note where the pointer is, one step at a time.
     function paint(at) {
@@ -1912,6 +2027,7 @@
       const at = locate(e);
 
       if (at.gutter) { g = { mode: 'scroll', y: at.y, from: scroll }; return; }
+      if (at.strip != null) { g = { mode: 'page' }; pickPage(at.strip); return; }
       if (at.col >= geo.len) { g = { mode: 'extend', col: at.col }; return; }
       if (at.note == null) return;
 
@@ -1944,6 +2060,8 @@
       if (g.mode === 'scroll') {
         scroll = clamp(g.from - Math.round((at.y - g.y) / geo.rowH), 0, geo.maxScroll);
         render();
+      } else if (g.mode === 'page') {
+        pickPage(stripStep(e.clientX - canvas.getBoundingClientRect().left));
       } else if (at.note == null) {
         return;
       } else if (g.mode === 'move') {
@@ -1980,6 +2098,14 @@
 
     return { draw };
   })();
+
+  $('#tabbar').addEventListener('click', (e) => {
+    const b = e.target.closest('button');
+    if (!b) return;
+    ui.phonePage = b.dataset.p;
+    remember('gambler.phonePage', ui.phonePage);
+    render();
+  });
 
   $('#view-seg').addEventListener('click', (e) => {
     const b = e.target.closest('button');
@@ -2058,6 +2184,7 @@
       root.appendChild(menuItem('learn', 'MIDI learn', () => { closePopover(); send('learnToggle'); }, S.learn.active ? 'on' : ''));
       root.appendChild(menuItem('settings', 'Settings', () => { closePopover(); openSettings(); }));
       root.appendChild(el('div', 'menu-sep'));
+      root.appendChild(menuItem('random', 'Chaos', () => { closePopover(); chaos(); }, S.synth ? 'synth, mod, locks' : 'locks'));
       root.appendChild(menuItem('bug', 'Report a bug', () => { closePopover(); send('reportBug'); }));
       if (bridge.isMock) {
         root.appendChild(el('div', 'menu-sep'));
@@ -2092,6 +2219,100 @@
       root.appendChild(row);
     });
   });
+
+  // ================================================================ chaos
+  // One tap, everything sideways: a random synth sound (in ranges that stay playable: the volume
+  // stays, the filter never shuts, the effects stay moderate), new LFOs and 3-6 mod rows, and new
+  // targets, lengths and lines for the lock lanes (adding lanes up to 2-4). Notes are Roll's job.
+  // The synth and the lanes have no undo of their own, so the toast offers one.
+  function chaos() {
+    const R = Math.random;
+    const span = (a, b) => a + R() * (b - a);
+    const expSpan = (a, b) => a * Math.pow(b / a, R());
+    const pick = (list) => list[Math.floor(R() * list.length)];
+    const synth = S.synth;
+    const L = locksState();
+    const before = {
+      params: synth ? synth.params.map((p) => ({ id: p.id, norm: p.norm })) : [],
+      lanes: L.lanes.map((l) => ({ ...l })),
+    };
+
+    if (synth) {
+      const set = (id, value) => send('setSynthParam', { id, value });
+      const norm = (id, n) => send('setSynthParam', { id, norm: n });
+      set('osc1_model', Math.floor(R() * 21));          // not the drums on the main oscillator
+      set('osc2_model', Math.floor(R() * 24));
+      for (const n of [1, 2]) for (const k of ['harmonics', 'timbre', 'morph', 'decay']) norm('osc' + n + '_' + k, R());
+      set('osc1_level', span(0.6, 0.9));
+      set('osc2_level', R() < 0.25 ? 0 : span(0.2, 0.8));
+      set('osc1_octave', pick([-1, 0, 0, 1]));
+      set('osc2_octave', pick([-2, -1, 0, 0, 1]));
+      set('osc2_fine', R() < 0.5 ? 0 : span(-15, 15));
+      set('flt_cutoff', expSpan(300, 8000));
+      set('flt_res', span(0, 0.75));
+      set('flt_drive', span(1, 5));
+      set('flt_env', span(-0.4, 0.9));
+      set('fenv_a', expSpan(0.001, 0.05)); set('fenv_d', expSpan(0.05, 1.2)); set('fenv_s', span(0, 0.7)); set('fenv_r', expSpan(0.05, 1));
+      set('aenv_a', expSpan(0.001, 0.03)); set('aenv_d', expSpan(0.08, 1)); set('aenv_s', span(0.2, 1)); set('aenv_r', expSpan(0.03, 0.8));
+      set('dly_time', Math.floor(R() * 12));
+      set('dly_feedback', span(0, 0.7));
+      norm('dly_tone', R());
+      set('dly_style', R() < 0.5 ? 0 : 1);
+      set('dly_mix', R() < 0.4 ? 0 : span(0.05, 0.35));
+      set('wide_offset', span(-30, 30));
+      norm('wide_mix', R());
+      set('rev_type', R() < 0.7 ? 0 : 1);
+      set('rev_size', R()); set('rev_decay', span(0.2, 0.85)); set('rev_tone', R()); set('rev_mod', R());
+      set('rev_predelay', span(0, 120));
+      set('rev_lowcut', expSpan(80, 400));
+      set('rev_mix', R() < 0.3 ? 0 : span(0.05, 0.35));
+      for (const n of [1, 2, 3]) {
+        set('lfo' + n + '_shape', Math.floor(R() * 7));
+        set('lfo' + n + '_sync', R() < 0.8 ? 1 : 0);
+        set('lfo' + n + '_rate', 2 + Math.floor(R() * 12)); // 1/16 .. 2 bars
+        set('lfo' + n + '_hz', expSpan(0.1, 8));
+        set('lfo' + n + '_retrig', R() < 0.3 ? 1 : 0);
+        norm('lfo' + n + '_phase', R());
+      }
+      // mod rows: 3-6 on, each an LFO onto a knob (not the volume or the scene slider)
+      const targets = synth.modTargets.map((t, i) => ({ id: t.id, n: i + 1 })).filter((t) => t.id !== 'synth_volume' && t.id !== 'scene_pos');
+      const rows = 3 + Math.floor(R() * 4);
+      for (let n = 1; n <= 8; n++) {
+        const on = n <= rows;
+        set('mod' + n + '_source', on ? 1 + Math.floor(R() * 3) : 0);
+        set('mod' + n + '_target', on ? pick(targets).n : 0);
+        if (on) set('mod' + n + '_amount', (R() < 0.5 ? -1 : 1) * span(0.15, 0.6));
+      }
+    }
+
+    // lock lanes: a fresh target, length and line each, and a few more lanes when there are few
+    const pool = synth && L.synthTargets
+      ? synth.modTargets.filter((t) => t.id !== 'synth_volume' && t.id !== 'scene_pos').map((t) => 'synth:' + t.id)
+      : [74, 71, 1, 73, 72, 10, 91, 93, 11, 75, 76, 77].map((cc) => 'cc:' + cc);
+    const fresh = pool.slice().sort(() => R() - 0.5);
+    for (const l of L.lanes) {
+      send('setLockLane', { uid: l.uid, target: fresh.pop() || pick(pool), length: pick([16, 16, 12, 8, 7, 6, 5, 3]), snap: R() < 0.3, on: true });
+      send('rollLockLane', { uid: l.uid });
+    }
+    const want = Math.min(L.max, Math.max(L.lanes.length, 2 + Math.floor(R() * 3)));
+    for (let i = L.lanes.length; i < want; i++) send('addLockLane', { target: fresh.pop() || pick(pool) });
+
+    showToast('Chaos!', 'Undo', () => undoChaos(before), 6000);
+  }
+
+  function undoChaos(before) {
+    for (const p of before.params) send('setSynthParam', { id: p.id, norm: p.norm });
+    const L = locksState();
+    const kept = new Set(before.lanes.map((l) => l.uid));
+    for (const l of L.lanes) if (!kept.has(l.uid)) send('removeLockLane', { uid: l.uid });
+    const now = new Set(L.lanes.map((l) => l.uid));
+    for (const l of before.lanes) {
+      if (!now.has(l.uid)) continue;
+      send('setLockLane', { uid: l.uid, target: l.target, length: l.length, snap: l.snap, on: l.on, linked: l.linked, min: l.min, max: l.max });
+      send('drawLock', { uid: l.uid, from: 0, values: Array.from(decodeCells(l.cells, L.maxSteps * L.cellsPerStep)) });
+      lockLocal.delete(l.uid);
+    }
+  }
 
   // ================================================================ settings
   function openSettings() {
@@ -2131,12 +2352,20 @@
   // ================================================================ engine events
   const toastEl = $('#toast');
   let toastTimer = null;
-  bridge.on('toast', (text) => {
+  // A short message, optionally with one button (e.g. an undo).
+  function showToast(text, action, onAction, ms) {
     toastEl.textContent = text;
+    if (action) {
+      const b = el('button', 'toast-action');
+      b.textContent = action;
+      b.addEventListener('click', () => { toastEl.hidden = true; onAction(); });
+      toastEl.append(' ', b);
+    }
     toastEl.hidden = false;
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => { toastEl.hidden = true; }, 2600);
-  });
+    toastTimer = setTimeout(() => { toastEl.hidden = true; }, ms || 2600);
+  }
+  bridge.on('toast', (text) => showToast(text));
 
   bridge.on('state', (state) => {
     S = state;
@@ -2159,12 +2388,12 @@
       lockClock.step = t.lockStep;
       lockClock.at = now;
     }
-    render();
+    render(true);
   });
 
   bridge.on('noteOff', () => {
     ui.playedPc = -1;
-    render();
+    render(true);
   });
 
   document.addEventListener('contextmenu', (e) => e.preventDefault());

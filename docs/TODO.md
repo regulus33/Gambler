@@ -29,7 +29,7 @@ Working list for the next updates. Talk each item through before building it.
 ## Stretch goal (no date)
 
 - [ ] **iPhone on the App Store.** Look at it after the built-in synth. One-way door: once it ships on iPhone, later updates can't drop iPhone support, so sign the phone UI off first. Before shipping:
-  - **Its own design project first (decided 2026-12-14):** a phone layout of its own rather than the iPad one squeezed down: a different tab structure that shows fewer things at once. The Synth page is the clearest case; today it only stacks its cards on a phone (`style.css`, "synth on a phone") and has known display issues there.
+  - **Its own design project first (decided 2026-12-14):** a phone layout of its own rather than the iPad one squeezed down: a different tab structure that shows fewer things at once. **Designed 2026-12-17** (mockups on a design canvas; the user picked the tab-bar layout: Steps / Scale / Melody / Synth / Locks, Roll and Undo always above the tabs, 16 pads a page) **and built** (portrait only, the full-screen app; `body.is-phone` in `style.css` / `app.js`). Next: try it on the iPhone, then the AUv3 in iPhone hosts. The Synth page on a phone still uses the stacked cards (one tab at a time, scrolling).
   - Test the AUv3 in two or three iPhone hosts (AUM, Drambo, Loopy Pro); their plugin windows are small and oddly shaped.
   - Decide on the melody roll full-screen button (it matters most on phones).
   - Fix or accept iPhone SE scrolling (375×667 is ~28px too tall).

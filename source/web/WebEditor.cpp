@@ -1,4 +1,5 @@
 #include "WebEditor.h"
+#include "WebViewTweaks.h"
 #include "BinaryData.h"
 #include "../backend/MidiExporter.h"
 #include "../native/iOSNativeDialogs.h"
@@ -39,6 +40,12 @@ WebEditor::WebEditor (PluginProcessor& p)
     bridge.onExportRequested = [this] { exportMidi(); };
 
     webView.goToURL (juce::WebBrowserComponent::getResourceProviderRoot());
+
+    // native web view settings (iOS: no magnifier loupe); the native view may come a moment later
+    if (! WebViewTweaks::apply (webView))
+        juce::Timer::callAfterDelay (300, [safe = juce::Component::SafePointer<WebEditor> (this)] {
+            if (safe != nullptr) WebViewTweaks::apply (safe->webView);
+        });
 
     // The layout is fluid: no fixed aspect ratio. On iOS the host decides the size.
     // The minimum only applies to desktop windows: on iOS it would make the view wider
