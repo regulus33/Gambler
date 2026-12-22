@@ -17,6 +17,4 @@ bool WebViewTweaks::apply (juce::WebBrowserComponent& browser) {
     }
     return false;
 }
-#else
-bool WebViewTweaks::apply (juce::WebBrowserComponent&) { return true; }
 #endif

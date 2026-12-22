@@ -10,5 +10,9 @@
  */
 namespace WebViewTweaks {
     /** Returns false if the native web view isn't there yet (try again later). */
+#if JUCE_IOS
     bool apply (juce::WebBrowserComponent& browser);
+#else
+    inline bool apply (juce::WebBrowserComponent&) { return true; }
+#endif
 }
