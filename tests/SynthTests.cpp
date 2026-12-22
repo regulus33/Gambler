@@ -609,6 +609,31 @@ TEST_CASE ("The delay's echoes land exactly on the beat", "[synth][fx]") {
     }
 }
 
+TEST_CASE ("The effects sleep once every tail is gone, and wake without missing anything", "[synth][fx]") {
+    auto s = plainSettings();
+    s.fx.delayMix = 1.0f;
+    s.fx.delayFeedback = 0.0f;
+    s.fx.delayTone = 1.0f;
+    s.fx.delayDivision = 5; // 1/8 at 120: 12000 samples
+    s.bpm = 120.0;
+    s.fx.reverbDecay = 0.1f;
+    for (auto type : { SynthParams::ReverbType::Drift, SynthParams::ReverbType::Abyss }) {
+        CAPTURE ((int) type);
+        s.fx.reverbType = type;
+        SynthFx fx;
+        runFx (fx, s, impulse (1.0));
+        REQUIRE_FALSE (fx.isAsleep());
+        runFx (fx, s, std::vector<float> (48000 * 30, 0.0f));
+        REQUIRE (fx.isAsleep());
+
+        const auto woken = runFx (fx, s, impulse (1.0));
+        REQUIRE (std::abs ((int) peakIndex (woken.l) - 12000) <= 1);
+        SynthFx fresh;
+        const auto expected = runFx (fresh, s, impulse (1.0));
+        REQUIRE (std::abs (woken.l[12000] - expected.l[12000]) < 1.0e-3f);
+    }
+}
+
 TEST_CASE ("Ping-pong echoes alternate left and right", "[synth][fx]") {
     auto s = plainSettings();
     s.fx.delayMix = 1.0f;

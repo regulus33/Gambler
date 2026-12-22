@@ -3132,8 +3132,8 @@ SCENARIO("External MIDI clock pulses advance the sequencer in standalone",
 // ============================================================================
 // DAW_SYNC (host-clocked plugin mode)
 //
-// Contract: in DAW_SYNC the host clocks the sequencer. A pulse fires only when
-// host PPQ moves forward continuously across a pulse boundary. Backwards jumps
+// Contract: in DAW_SYNC the host clocks the sequencer. The host's PPQ is where
+// the block starts, and the pulses inside the block fire. Backwards jumps
 // (loop), manual scrubs, and forward seeks must NOT produce catch-up pulses.
 // Regression: prior to d6309702, scrub-then-play and small forward seeks fired
 // spurious pulses because the forward jump-buffer (1.0 PPQ) was looser than
@@ -3176,6 +3176,7 @@ namespace {
 
         app.setIntParam(Params::Keys::ID::CLOCK_SUBDIVISION, 2); // 1/16
         app.setIntParam(Params::Keys::ID::CLOCK_MODE, 1);        // DAW_SYNC
+        app.setBoolParam(Params::Keys::ID::PREF_RESTART_ON_PLAY, false); // carry on: shows any stray tick
 
         app.processor().setRateAndBufferSizeDetails(kDawSampleRate, kDawBlockSize);
         app.processor().prepareToPlay(kDawSampleRate, kDawBlockSize);
@@ -3243,18 +3244,18 @@ SCENARIO("DAW loop-back fires the pulse at the loop-start position",
             playHead.ppq = 0.0;
             int loopBlockPulses = driveDawBlock(app);
 
-            THEN("One pulse fires for the pulse at the loop-start") {
-                REQUIRE(loopBlockPulses == 1);
-                REQUIRE(app.state().getCurrentIndex() == 4);
+            THEN("The loop-start and the next pulse in the block (0, 0.25) fire") {
+                REQUIRE(loopBlockPulses == 2);
+                REQUIRE(app.state().getCurrentIndex() == 5);
             }
 
             AND_WHEN("Forward play resumes from PPQ 0 and crosses one pulse") {
                 playHead.ppq = kDawPpqPerBlock;
                 int nextPulses = driveDawBlock(app);
 
-                THEN("One more pulse fires and sequencer advances to step 5") {
+                THEN("One more pulse fires and sequencer advances to step 6") {
                     REQUIRE(nextPulses == 1);
-                    REQUIRE(app.state().getCurrentIndex() == 5);
+                    REQUIRE(app.state().getCurrentIndex() == 6);
                 }
             }
         }
@@ -3265,7 +3266,7 @@ SCENARIO("DAW scrub-while-stopped + play does not catch up the sequencer",
          "[user-story][clock][daw-sync][regression]") {
     GamblerTestInitialiser juceInit;
 
-    GIVEN("Sequencer driven to step 3, then DAW stops and user scrubs to PPQ 0.5") {
+    GIVEN("Sequencer driven to step 3, then DAW stops and user scrubs to PPQ 0.55") {
         TestApp app;
         DawSyncFakePlayHead playHead;
         primeDawSync(app, playHead);
@@ -3281,18 +3282,18 @@ SCENARIO("DAW scrub-while-stopped + play does not catch up the sequencer",
         playHead.ppq       = 1.04;
         driveDawBlock(app);
 
-        playHead.ppq = 0.5;
+        playHead.ppq = 0.55;
         driveDawBlock(app);
         REQUIRE(app.state().getCurrentIndex() == 3);
 
-        WHEN("DAW transport resumes from the scrubbed PPQ 0.5") {
+        WHEN("DAW transport resumes from the scrubbed PPQ 0.55") {
             playHead.isPlaying = true;
-            playHead.ppq       = 0.5;
+            playHead.ppq       = 0.55;
             int firstPulses = driveDawBlock(app);
 
-            THEN("First block fires no catch-up pulses; sequencer stays at step 3") {
-                REQUIRE(firstPulses == 0);
-                REQUIRE(app.state().getCurrentIndex() == 3);
+            THEN("Only the pulse inside the block (0.75) fires") {
+                REQUIRE(firstPulses == 1);
+                REQUIRE(app.state().getCurrentIndex() == 4);
             }
         }
     }
@@ -3318,18 +3319,18 @@ SCENARIO("DAW small forward seek during play does not catch up the sequencer",
             playHead.ppq = 1.04 + 0.51;
             int seekBlockPulses = driveDawBlock(app);
 
-            THEN("No catch-up pulses fire; sequencer stays at step 3") {
-                REQUIRE(seekBlockPulses == 0);
-                REQUIRE(app.state().getCurrentIndex() == 3);
+            THEN("Only the pulse inside the block (1.75) fires, not the skipped one (1.5)") {
+                REQUIRE(seekBlockPulses == 1);
+                REQUIRE(app.state().getCurrentIndex() == 4);
             }
 
             AND_WHEN("Continuous play resumes from PPQ 1.55 across one pulse") {
                 playHead.ppq = 1.55 + kDawPpqPerBlock;
                 int nextPulses = driveDawBlock(app);
 
-                THEN("Exactly one pulse fires and sequencer advances to step 4") {
+                THEN("Exactly one pulse fires and sequencer advances to step 5") {
                     REQUIRE(nextPulses == 1);
-                    REQUIRE(app.state().getCurrentIndex() == 4);
+                    REQUIRE(app.state().getCurrentIndex() == 5);
                 }
             }
         }

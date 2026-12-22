@@ -397,6 +397,11 @@ public:
         setBoolParam(Params::Keys::ID::PREF_FOLLOW_STEP, follow);
     }
 
+    /** Host clock: play in the host starts the sequence from step 1 rather than where it stopped. */
+    bool getRestartOnPlay() const {
+        return getBoolParam(Params::Keys::ID::PREF_RESTART_ON_PLAY);
+    }
+
     float getNoteLength() const {
         return getFloatParam(Params::Keys::ID::PREF_NOTE_LENGTH);
     }

@@ -3,9 +3,11 @@
 #include "../data/Params.h"
 #include <juce_data_structures/juce_data_structures.h>
 #include <juce_core/juce_core.h>
+#include <array>
+#include <atomic>
 
 /**
- * InternalState - ValueTree-backed state for non-MIDI-mappable parameters
+ * InternalState - state for non-MIDI-mappable parameters, shared by the audio and message threads
  *
  * This class stores sequencer state that doesn't need DAW automation or MIDI mapping:
  * - Step note data (64 steps × 8 substeps)
@@ -21,7 +23,12 @@
  * - No DAW parameter exposure (cleaner automation lanes)
  * - Still supports listener pattern for UI updates
  * - Can be serialized to XML for preset saving
- * - Thread-safe with proper locking
+ *
+ * Threads: every value is an atomic int, so any thread may get or set one at any time, without
+ * locks or allocation. The exceptions are the PLAIN PROPERTIES and SERIALIZATION sections, which are
+ * for the message thread (they may run while the audio thread uses the values). Listeners are called
+ * on the thread that made the change, so they should only set a flag. Each value is safe on its
+ * own; an edit of several (nudging the steps) that meets a preset load can leave a mix of the two.
  *
  * Usage:
  *   InternalState state;
@@ -31,42 +38,25 @@
  *   // Listen for changes
  *   state.addListener(myListener);
  */
-class InternalState : public juce::ValueTree::Listener {
+class InternalState {
 public:
-    // Property identifiers for ValueTree
+    // Names in saved state
     struct IDs {
+        // Only used to save and load (making an Identifier allocates and locks: not for the audio thread).
+        static juce::Identifier perStep(int stepIndex, const juce::String& rest) {
+            return juce::Identifier("step_" + juce::String(stepIndex) + rest);
+        }
         // Step notes: step_X_note_Y
-        static juce::Identifier stepNote(int stepIndex, int substepIndex) {
-            return juce::Identifier("step_" + juce::String(stepIndex) + "_note_" + juce::String(substepIndex));
-        }
-
+        static juce::Identifier stepNote(int stepIndex, int substepIndex) { return perStep(stepIndex, "_note_" + juce::String(substepIndex)); }
         // Step notes length: step_X_notes_len
-        static juce::Identifier stepNotesLength(int stepIndex) {
-            return juce::Identifier("step_" + juce::String(stepIndex) + "_notes_len");
-        }
-
+        static juce::Identifier stepNotesLength(int stepIndex) { return perStep(stepIndex, "_notes_len"); }
         // Step notes current index: step_X_notes_idx
-        static juce::Identifier stepNotesCurrentIndex(int stepIndex) {
-            return juce::Identifier("step_" + juce::String(stepIndex) + "_notes_idx");
-        }
-
+        static juce::Identifier stepNotesCurrentIndex(int stepIndex) { return perStep(stepIndex, "_notes_idx"); }
         // Selected substep index for editing: step_X_notes_sel
-        static juce::Identifier selectedSubstepIndex(int stepIndex) {
-            return juce::Identifier("step_" + juce::String(stepIndex) + "_notes_sel");
-        }
-
+        static juce::Identifier selectedSubstepIndex(int stepIndex) { return perStep(stepIndex, "_notes_sel"); }
         // Step modulation: step_X_mod_Y_type, step_X_mod_Y_cc, step_X_mod_Y_value, step_X_mod_Y_selected
-        static juce::Identifier stepModType(int stepIndex, int modIndex) {
-            return juce::Identifier("step_" + juce::String(stepIndex) + "_mod_" + juce::String(modIndex) + "_type");
-        }
-        static juce::Identifier stepModCC(int stepIndex, int modIndex) {
-            return juce::Identifier("step_" + juce::String(stepIndex) + "_mod_" + juce::String(modIndex) + "_cc");
-        }
-        static juce::Identifier stepModValue(int stepIndex, int modIndex) {
-            return juce::Identifier("step_" + juce::String(stepIndex) + "_mod_" + juce::String(modIndex) + "_value");
-        }
-        static juce::Identifier stepModSelected(int stepIndex, int modIndex) {
-            return juce::Identifier("step_" + juce::String(stepIndex) + "_mod_" + juce::String(modIndex) + "_selected");
+        static juce::Identifier stepMod(int stepIndex, int modIndex, const char* field) {
+            return perStep(stepIndex, "_mod_" + juce::String(modIndex) + "_" + field);
         }
 
         // Sequence metadata
@@ -76,9 +66,7 @@ public:
         static inline const juce::Identifier PROB_DIVISION_LEVEL {"prob_division_level"};
 
         // Chance (0-100) that a step plays each time it comes round: step_X_chance
-        static juce::Identifier stepChance(int stepIndex) {
-            return juce::Identifier("step_" + juce::String(stepIndex) + "_chance");
-        }
+        static juce::Identifier stepChance(int stepIndex) { return perStep(stepIndex, "_chance"); }
 
         // While Roll is held: % of rolled steps that get a note rather than a rest
         static inline const juce::Identifier ROLL_PERCENT {"roll_percent"};
@@ -95,9 +83,7 @@ public:
 
         // Scene B: where B differs from A, the same names with a "b_" in front (b_step_X_note_Y,
         // b_step_X_chance, b_roll_percent). No property: B is the same as A there.
-        static juce::Identifier sceneB(const juce::Identifier& a) {
-            return juce::Identifier("b_" + a.toString());
-        }
+        static juce::Identifier sceneB(const juce::Identifier& a) { return juce::Identifier("b_" + a.toString()); }
 
         // Root tree type
         static inline const juce::Identifier ROOT_TYPE {"InternalState"};
@@ -111,10 +97,11 @@ public:
     public:
         virtual ~Listener() = default;
         virtual void internalStateChanged() = 0;
+        /** Only the playhead moved (the current step, or a step's current cycle note), as every tick does. */
+        virtual void playheadMoved() { internalStateChanged(); }
     };
 
     InternalState();
-    ~InternalState() override;
 
     // ========================================
     // LISTENER MANAGEMENT
@@ -215,12 +202,12 @@ public:
     void resetNoteColours();
 
     // ========================================
-    // PLAIN PROPERTIES (the lock lanes: LockModel keeps its own `lock_` properties here)
+    // PLAIN PROPERTIES, message thread only (the lock lanes: LockModel keeps its own `lock_` properties here)
     // ========================================
-    juce::var getProperty(const juce::Identifier& id, const juce::var& fallback = {}) const { return tree.getProperty(id, fallback); }
-    bool hasProperty(const juce::Identifier& id) const { return tree.hasProperty(id); }
-    void setProperty(const juce::Identifier& id, const juce::var& value) { tree.setProperty(id, value, nullptr); }
-    void removeProperty(const juce::Identifier& id) { tree.removeProperty(id, nullptr); }
+    juce::var getProperty(const juce::Identifier& id, const juce::var& fallback = {}) const { return extras.getProperty(id, fallback); }
+    bool hasProperty(const juce::Identifier& id) const { return extras.hasProperty(id); }
+    void setProperty(const juce::Identifier& id, const juce::var& value);
+    void removeProperty(const juce::Identifier& id);
 
     // ========================================
     // SERIALIZATION
@@ -234,20 +221,52 @@ public:
     void initializeDefaults();
 
 private:
-    // ValueTree::Listener implementation
-    void valueTreePropertyChanged(juce::ValueTree& tree, const juce::Identifier& property) override;
-    void valueTreeChildAdded(juce::ValueTree&, juce::ValueTree&) override {}
-    void valueTreeChildRemoved(juce::ValueTree&, juce::ValueTree&, int) override {}
-    void valueTreeChildOrderChanged(juce::ValueTree&, int, int) override {}
-    void valueTreeParentChanged(juce::ValueTree&) override {}
+    // Where each value lives in `values`. The order only matters to slots(), which names them.
+    static constexpr int kSteps = ParamConstants::MAX_STEPS, kSubs = ParamConstants::MAX_SUBSTEPS,
+                         kMods = ParamConstants::NUM_MODULATIONS;
+    enum Slot : int {
+        kNote = 0,
+        kNotesLength = kNote + kSteps * kSubs,
+        kCycleIndex = kNotesLength + kSteps,
+        kSelectedSub = kCycleIndex + kSteps,
+        kModType = kSelectedSub + kSteps,
+        kModCC = kModType + kSteps * kMods,
+        kModValue = kModCC + kSteps * kMods,
+        kModSelected = kModValue + kSteps * kMods,
+        kChance = kModSelected + kSteps * kMods,
+        kNoteB = kChance + kSteps,
+        kChanceB = kNoteB + kSteps * kSubs,
+        kRollPercentB = kChanceB + kSteps,
+        kLegacyGrid,
+        kColour = kLegacyGrid + kSteps,
+        kCurrentIndex = kColour + 12,
+        kLastProbIndex,
+        kViewWindowStart,
+        kRollPercent,
+        kLegacyGridLevel,
+        kNumSlots
+    };
 
+    struct SlotInfo {
+        juce::Identifier name;
+        int fallback = 0;      // the value to start with, and when saved state doesn't have it
+        bool isBool = false;
+        bool optional = false; // not saved while it is at its fallback (scene B: "the same as A")
+    };
+    static const std::array<SlotInfo, kNumSlots>& slots();
+
+    int get(int slot) const { return values[static_cast<size_t>(slot)].load(std::memory_order_relaxed); }
+    void set(int slot, int value);
     void notifyListeners();
 
     /** Share of "on" cells in the legacy chance grid, in percent: what Roll used to fill. */
-    int legacyGridPercent() const;
+    static int legacyGridPercent(const int* grid, int gridLevel);
 
-    juce::ValueTree tree;
-    juce::ListenerList<Listener> listeners;
+    std::array<std::atomic<int>, kNumSlots> values {};
+    static_assert(std::atomic<int>::is_always_lock_free);
+    juce::ValueTree extras; // the plain properties (message thread)
+    // locked: the audio thread calls the listeners while editors come and go
+    juce::ListenerList<Listener, juce::Array<Listener*, juce::CriticalSection>> listeners;
 
     // Default note colours (same as in Params.h)
     static constexpr int defaultNoteColours[12] = {

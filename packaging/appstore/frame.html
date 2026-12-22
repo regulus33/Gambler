@@ -68,7 +68,8 @@
 <div class="frame" id="frame"></div>
 <script>
 const W = 2752, H = 2064;                      // App Store iPad 13" landscape
-const SRC = { scale: 'source/mini-scale.png', melody: 'source/mini-melody.png' };
+const SRC = { scale: 'source/mini-scale.png', melody: 'source/mini-melody.png', synth: 'source/mini-synth.png',
+  mod: 'source/mini-mod.png', locks: 'source/mini-locks.png' };
 const SRC_W = 2266, SRC_H = 1488;              // iPad mini landscape capture
 
 // Crops are in source pixels: [x, y, w, h]. Re-tune if you retake the captures with a different layout.
@@ -76,9 +77,18 @@ const SLIDES = [
   { kicker: 'Probability sequencer', title: 'Every step <em>rolls the dice.</em>',
     sub: 'A MIDI sequencer that lets chance write the riff and keeps it musical.',
     kind: 'device', src: 'scale' },
+  { kicker: 'Built-in synth', title: 'A synth <em>built in.</em>',
+    sub: 'Two oscillators with 24 models, a driven ladder filter, delay and two huge reverbs.',
+    kind: 'device', src: 'synth' },
   { kicker: 'Melody view', title: 'See the <em>whole line.</em>',
-    sub: 'Every roll laid out on a piano roll, ready to tweak.',
+    sub: 'Every roll laid out on a piano roll. Zoom in on a page to slide notes around.',
     kind: 'device', src: 'melody' },
+  { kicker: 'Lock lanes', title: 'Lock <em>anything.</em>',
+    sub: 'Draw lanes that move synth settings or MIDI CCs, each with its own length. Hold Roll to record new ones.',
+    kind: 'device', src: 'locks' },
+  { kicker: 'Modulation', title: 'Make it <em>move.</em>',
+    sub: 'Three LFOs, an eight-row mod matrix, and an A/B scene slider that morphs the whole sound.',
+    kind: 'device', src: 'mod' },
   { kicker: 'Scale lock', title: 'Always <em>in key.</em>',
     sub: 'Pick the notes it may play, then drag, pinch or tap the range right on the keyboard.',
     kind: 'closeup', src: 'scale', crop: [20, 136, 2232, 712] },
@@ -89,7 +99,7 @@ const SLIDES = [
     sub: 'Each step cycles through its own little melody. Roll, nudge and shuffle in one tap.',
     kind: 'closeup', src: 'scale', crop: [20, 850, 2228, 628] },
   { kicker: 'Free & open source', title: 'Play it <em>anywhere.</em>',
-    sub: 'Run it on its own or as an AUv3 MIDI plugin inside your favourite host.',
+    sub: 'Play the built-in synth on its own, or load it as an AUv3 MIDI plugin inside your favourite host.',
     kind: 'closing' },
 ];
 
@@ -122,9 +132,9 @@ if (slide.kind === 'device') {
 } else {
   stage.innerHTML = `<div class="closing"><img src="source/icon.png" alt="">
     <div class="pills">
-      <span class="hot">Free</span><span class="hot">Open source</span><span>AUv3 MIDI plugin</span>
-      <span>Standalone app</span><span>Host &amp; MIDI clock sync</span><span>MIDI Learn</span>
-      <span>Melody view</span><span>Presets</span><span>MIDI file export</span>
+      <span class="hot">Free</span><span class="hot">Open source</span><span>Built-in synth</span><span>Lock lanes</span>
+      <span>A/B scenes</span><span>AUv3 MIDI plugin</span><span>Standalone app</span><span>Host &amp; MIDI clock sync</span>
+      <span>MIDI Learn</span><span>Melody view</span><span>Presets</span><span>MIDI file export</span>
     </div></div>`;
 }
 </script>

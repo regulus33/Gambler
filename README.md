@@ -48,7 +48,7 @@ The **Melody view** shows the same sequence as a piano roll. Drag a note to chan
 
 ![Melody view](docs/images/melody-view.png)
 
-**Settings** (⋯ → Settings): clock source (Internal / Host / MIDI clock), tempo and step size, MIDI output channel, note length, *Play notes while editing*, *Follow the playhead*, and the note colours.
+**Settings** (⋯ → Settings): clock source (Internal / Host / MIDI clock), tempo and step size, *Restart from step 1 when the host plays* (host sync only; off carries on where it stopped), MIDI output channel, note length, *Play notes while editing*, *Follow the playhead*, and the note colours.
 
 **MIDI Learn** (⋯ → MIDI learn): tap a control, then move a knob or press a key or pad on your controller to map it.
 
@@ -137,7 +137,7 @@ packaging/            icons, iOS asset catalog and Info.plist, App Store kit (pa
 ```
 
 - The audio thread ticks the sequencer, which writes MIDI into the host's buffer (or a MIDI output in the standalone app).
-- State lives in two places on purpose: **APVTS** for small, automatable parameters, and an **InternalState** ValueTree for the large per-step data.
+- State lives in two places on purpose: **APVTS** for small, automatable parameters, and an **InternalState** for the large per-step data.
 - The UI talks to the engine through a small JSON message contract documented at the top of [`web/js/bridge.js`](web/js/bridge.js).
 - The web files are compiled into the binary (`cmake/Assets.cmake`). Their directories are flattened, so file names under `web/` must be unique.
 

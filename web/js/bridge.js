@@ -22,6 +22,7 @@
 //     colours[12] '#rrggbb'
 //     bpm, subdivision (0..3), clockMode (0 internal, 1 host, 2 MIDI clock)
 //     channel, noteLength, previewNotes, followStep
+//     restartOnPlay  host clock: play in the host starts from step 1 (else it carries on where it stopped)
 //     presets[] names, presetName
 //     learn       { active, selected, mappings: { controlId: 'CC 21' } }
 //     canUndo
@@ -61,7 +62,7 @@
 //   clearSceneB                      all of scene B (sequence and synth) back to "the same as A"
 //   playPause  stop
 //   setParam {id, value}             ids: bpm subdivision clockMode channel noteLength
-//                                         previewNotes followStep latch bake rangeFollow
+//                                         previewNotes followStep restartOnPlay latch bake rangeFollow
 //   setColour {pc, colour}           resetColours
 //   savePreset {name}  loadPreset {name}  deletePreset {name}  cyclePreset {dir}
 //   learnToggle  learnSelect {id}  learnClear {id}

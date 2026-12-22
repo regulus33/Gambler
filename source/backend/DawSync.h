@@ -6,19 +6,16 @@
 #include <vector>
 
 /**
+ * DawSync - turns the host's transport into sequencer pulses.
  *
- * 
- * This class handles the DAW synchronization logic by interfacing with
- * JUCE's AudioPlayHead. It is kept separate from the Clock class to
- * maintain clean separation of concerns.
- * 
- * DawSync is NOT a pure domain object - it contains JUCE-specific code.
- * 
- * The DawSync utility:
- * 1. Queries the AudioPlayHead for current position (in PPQ)
- * 2. Converts the PPQ position to pulse count based on subdivision
- * 3. Detects when the pulse count increments
- * 4. Handles transport start/stop, tempo changes, and playhead jumps
+ * The position a host reports is where the block being rendered STARTS, so a block covers
+ * [ppq, ppq + its length), and every pulse in there sounds in this block at its exact sample.
+ *
+ * Hosts may cut a buffer into blocks of any size (Bitwig does, at automation and loop points), so
+ * whether playback is continuous is judged against where the previous block ended, never by
+ * comparing one block's length with another's.
+ *
+ * It is kept apart from Clock because it depends on JUCE's AudioPlayHead.
  */
 class DawSync {
 public:
@@ -26,10 +23,7 @@ public:
      * Default constructor
      */
     DawSync()
-        : subdivision(Subdivision::SIXTEENTH) // initial ppqn
-        , lastPpqPosition(0.0) // this is basically a counter
-        , currentPulseCount(0) // this is the rounded truncated version of the above counter
-        , isPlaying(false) {
+        : subdivision(Subdivision::SIXTEENTH) {
     }
     
     /**
@@ -59,9 +53,11 @@ public:
     };
 
     /**
-     * Called every processBlock() in DAW_SYNC mode. Returns the cumulative
-     * DAW pulse count plus the sub-block sample offset of every pulse that
-     * crossed inside this block.
+     * Called every processBlock() in DAW_SYNC mode. Returns the sub-block sample offset of every
+     * pulse inside this block (including one right at its start), plus the pulse count.
+     *
+     * A jump (seek, loop, or pressing play) just carries on from the new position: a pulse the
+     * playhead lands on sounds, the ones it skipped don't.
      *
      * @param position    Optional playhead position info.
      * @param sampleRate  Audio sample rate (required for sub-block math).
@@ -71,109 +67,49 @@ public:
                         double sampleRate,
                         int numSamples) {
         UpdateResult result;
-        result.currentPulseCount = currentPulseCount;
 
-        if (!position.hasValue()) {
-            isPlaying = false;
-            return result;
-        }
-
-        auto& pos = *position;
-        if (!pos.getIsPlaying()) {
+        if (!position.hasValue() || !position->getIsPlaying()) {
             if (isPlaying) reset();
             isPlaying = false;
             result.currentPulseCount = currentPulseCount;
             return result;
         }
 
-        isPlaying = true;
-        auto ppqPos = pos.getPpqPosition();
-        if (!ppqPos.hasValue())
-            return result;
-
-        const double currentPpq = *ppqPos;
-        const int pulsesPerQuarter = getPulsesPerQuarterNote(subdivision);
-
-        // Detect play-head jump (loop point, manual seek, transport-state
-        // gap). The contract for DAW_SYNC is "the host clocks the sequencer":
-        // a tick fires only when PPQ moves forward continuously across a
-        // pulse boundary. Anything else — backwards motion, or a forward
-        // jump bigger than what continuous playback in one block could
-        // produce — must re-anchor without emitting pulses, otherwise we
-        // end up firing spurious catch-up pulses to "match" the new
-        // position.
-        const double observedDelta = currentPpq - lastPpqPosition;
-        double expectedDelta = -1.0;
-        auto bpmOpt = pos.getBpm();
-        if (bpmOpt.hasValue() && *bpmOpt > 0.0 && sampleRate > 0.0 && numSamples > 0) {
-            expectedDelta = (static_cast<double>(numSamples) / sampleRate) * (*bpmOpt / 60.0);
-        }
-
-        bool jumped = observedDelta < -backPlayHeadJumpBuffer;
-        if (!jumped) {
-            if (expectedDelta > 0.0) {
-                jumped = observedDelta > expectedDelta * continuousPlaybackTolerance;
-            } else {
-                // BPM unavailable — keep the legacy generous threshold so we
-                // don't false-positive on hosts that don't report tempo.
-                jumped = observedDelta > forwardPlayHeadJumpBuffer;
-            }
-        }
-        if (jumped) {
-            // Backwards jump = DAW loop-back (or rare backwards scrub during
-            // play). Fire one pulse at sub-block offset 0 representing the
-            // pulse-at-loop-start. Without this, every DAW loop iteration
-            // silently drops the pulse at the loop boundary and the sequencer
-            // drifts one step per loop.
-            //
-            // Forward jump = scrub during play / start-from-mid-position.
-            // No pulses — re-anchor only, matching the "no catch-up" contract.
-            const bool backwardsJump = observedDelta < 0.0;
-            if (backwardsJump)
-                result.newPulseOffsets.push_back(0);
-
-            currentPulseCount = calculatePulseCount(currentPpq);
-            lastPpqPosition = currentPpq;
+        const auto ppqPos = position->getPpqPosition();
+        if (!ppqPos.hasValue() || sampleRate <= 0.0 || numSamples <= 0) {
             result.currentPulseCount = currentPulseCount;
             return result;
         }
 
-        // Compute new pulses that crossed inside this block.
-        // Block spans [lastPpqPosition, currentPpq) in PPQ space.
-        if (sampleRate > 0.0 && numSamples > 0 && currentPpq > lastPpqPosition) {
-            const double pulsesAtBlockStart = lastPpqPosition * static_cast<double>(pulsesPerQuarter);
-            const double pulsesAtBlockEnd   = currentPpq      * static_cast<double>(pulsesPerQuarter);
+        const double start = *ppqPos;
+        const double ppqPerSample = tempoFor(*position, start, sampleRate);
 
-            // First pulse index strictly greater than block-start. Using
-            // floor()+1 (rather than ceil) keeps the boundary case "block
-            // starts exactly on a pulse" from double-firing across blocks.
-            int nextPulseIndex = static_cast<int>(std::floor(pulsesAtBlockStart)) + 1;
+        // Continuous playback starts where the last block ended. Small differences are rounding or
+        // a moving tempo; carrying on from our own end means no pulse is lost or played twice.
+        const bool continuous = isPlaying && std::abs(start - blockEnd) <= continuityTolerance;
+        double from = continuous ? blockEnd : start;
+        double end = start + numSamples * ppqPerSample;
+        double origin = start;      // the position heard at originOffset
+        double originOffset = 0.0;  // samples into the block
 
-            // PPQ → samples conversion factor for this block.
-            // BPM may be missing in tests; derive from the PPQ delta if so.
-            double samplesPerQuarter = 0.0;
-            if (bpmOpt.hasValue() && *bpmOpt > 0.0) {
-                samplesPerQuarter = sampleRate * 60.0 / *bpmOpt;
-            } else {
-                const double ppqDelta = currentPpq - lastPpqPosition;
-                if (ppqDelta > 0.0)
-                    samplesPerQuarter = static_cast<double>(numSamples) / ppqDelta;
-            }
-            while (static_cast<double>(nextPulseIndex) < pulsesAtBlockEnd) {
-                const double pulsePpq = static_cast<double>(nextPulseIndex)
-                                          / static_cast<double>(pulsesPerQuarter);
-                const double offsetD = (pulsePpq - lastPpqPosition)
-                                          * samplesPerQuarter;
-                int offset = static_cast<int>(std::lround(offsetD));
-                if (offset < 0) offset = 0;
-                if (offset >= numSamples) offset = numSamples - 1;
-                result.newPulseOffsets.push_back(offset);
-                nextPulseIndex++;
+        // A loop that wraps inside this block: play up to its end, then on from its start.
+        const auto loop = position->getLoopPoints();
+        if (position->getIsLooping() && loop.hasValue() && loop->ppqEnd - loop->ppqStart > minLoopLength
+            && start < loop->ppqEnd) {
+            while (end > loop->ppqEnd + boundaryTolerance) {
+                addPulses(result.newPulseOffsets, from, loop->ppqEnd, origin, originOffset, ppqPerSample, numSamples);
+                originOffset += (loop->ppqEnd - origin) / ppqPerSample;
+                end = loop->ppqStart + (end - loop->ppqEnd);
+                from = origin = loop->ppqStart;
             }
         }
+        addPulses(result.newPulseOffsets, from, end, origin, originOffset, ppqPerSample, numSamples);
 
-        currentPulseCount = calculatePulseCount(currentPpq);
-        lastPpqPosition = currentPpq;
+        isPlaying = true;
+        lastPpqPosition = start;
+        lastNumSamples = numSamples;
+        blockEnd = end;
+        currentPulseCount = calculatePulseCount(start);
         result.currentPulseCount = currentPulseCount;
         return result;
     }
@@ -189,7 +125,7 @@ public:
      */
     int calculatePulseCount(double ppqPosition) const {
         int pulsesPerQuarterNote = getPulsesPerQuarterNote(subdivision);
-        return static_cast<int>(ppqPosition * pulsesPerQuarterNote);
+        return static_cast<int>(std::floor(ppqPosition * pulsesPerQuarterNote)); // floor: a count-in is negative
     }
     
     /**
@@ -215,6 +151,8 @@ public:
      */
     void reset() {
         lastPpqPosition = 0.0;
+        blockEnd = 0.0;
+        lastNumSamples = 0;
         currentPulseCount = 0;
     }
     
@@ -228,22 +166,40 @@ public:
     }
     
 private:
-    Subdivision subdivision;                    // Note subdivision
-    double lastPpqPosition;                     // Last PPQ position from DAW
-    int currentPulseCount;                      // Current pulse count
-    bool isPlaying;                             // Whether DAW is playing
-    // Backwards-motion tolerance: hosts may report tiny non-monotonic PPQ
-    // jitter during continuous play. Anything more than ~1ms-equivalent of
-    // backwards motion is a real seek, not jitter.
-    double backPlayHeadJumpBuffer = 0.001;
+    /** Quarter notes per sample. Hosts that don't report a tempo: measured from the last block, else 120 bpm. */
+    double tempoFor(const juce::AudioPlayHead::PositionInfo& position, double start, double sampleRate) {
+        const auto bpm = position.getBpm();
+        if (bpm.hasValue() && *bpm > 0.0) return *bpm / 60.0 / sampleRate;
 
-    // Forward jump multiplier on top of the per-block expected PPQ delta
-    // (numSamples/sampleRate × BPM/60). 1.5 leaves headroom for host jitter
-    // while still rejecting any deliberate forward scrub.
-    double continuousPlaybackTolerance = 1.5;
+        if (isPlaying && lastNumSamples > 0) {
+            const double measured = (start - lastPpqPosition) / lastNumSamples;
+            if (measured > 0.0 && measured * sampleRate * 60.0 < 1000.0) measuredPpqPerSample = measured;
+        }
+        return measuredPpqPerSample > 0.0 ? measuredPpqPerSample : 2.0 / sampleRate;
+    }
 
-    // Fallback forward threshold used when the host doesn't report BPM and
-    // we can't compute a tight per-block expected delta.
-    double forwardPlayHeadJumpBuffer = 1.0;
+    /** Every pulse in [from, to), as samples into the block. */
+    void addPulses(std::vector<int>& offsets, double from, double to, double origin, double originOffset,
+                   double ppqPerSample, int numSamples) const {
+        const double perQuarter = getPulsesPerQuarterNote(subdivision);
+        const double tolerance = boundaryTolerance * perQuarter;
+        for (double pulse = std::ceil(from * perQuarter - tolerance); pulse < to * perQuarter - tolerance; pulse += 1.0) {
+            const double offset = originOffset + (pulse / perQuarter - origin) / ppqPerSample;
+            offsets.push_back(juce::jlimit(0, numSamples - 1, static_cast<int>(std::lround(offset))));
+        }
+    }
+
+    // A pulse this close (in quarter notes) to a block's edge is on it: rounding, not a miss.
+    static constexpr double boundaryTolerance = 1.0e-6;
+    // How far a block may start from where the last one ended and still be continuous playback.
+    static constexpr double continuityTolerance = 0.02;
+    static constexpr double minLoopLength = 1.0e-3;
+
+    Subdivision subdivision;             // Note subdivision
+    double lastPpqPosition = 0.0;        // where the last block started
+    double blockEnd = 0.0;               // where the last block ended (after any loop wrap)
+    int lastNumSamples = 0;
+    double measuredPpqPerSample = 0.0;   // for hosts that don't report a tempo
+    int currentPulseCount = 0;
+    bool isPlaying = false;              // Whether DAW is playing
 };
-

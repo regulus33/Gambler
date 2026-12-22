@@ -54,6 +54,7 @@ private:
     void timerCallback() override { flush(); }
     void parameterChanged (const juce::String&, float) override { dirty = true; }
     void internalStateChanged() override { dirty = true; }
+    void playheadMoved() override {}  // the tick event carries it
 
     void emit (const juce::Identifier& event, const juce::var& payload) const;
     void toast (const juce::String& text) const;
@@ -89,6 +90,8 @@ private:
     std::atomic<int> presetCyclePending { 0 };
     int lastGhostCount = 0;     // the lock lanes' recording, seen by flush()
     bool wasRecording = false;
+    long long lastTickCount = 0; // steps and transport as the UI last heard them, seen by flush()
+    int lastTransport = -1;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (UiBridge)
 };

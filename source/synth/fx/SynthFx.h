@@ -30,6 +30,9 @@ public:
 
     void reset() noexcept;
 
+    // True while nothing plays and every tail has died away: process() then only outputs silence.
+    bool isAsleep() const noexcept { return quietSamples >= kSleepAfterSamples; }
+
     // n <= kMaxBlock.
     void process (const SynthParams::SynthSettings& s, const float* mono, float* outL, float* outR, int n) noexcept;
 
@@ -39,6 +42,13 @@ public:
     static constexpr float kGalacticGain = 3.0f;
 
 private:
+    // Quiet is below -120 dB at the input, the echoes and the reverb (whatever their mix). An echo can
+    // be waiting unheard in the delay, pre-delay and reverb lines, so it has to last longer than
+    // all of them together before the effects stop.
+    static constexpr float kQuiet = 1.0e-6f;
+    static constexpr int kSleepAfterSamples = (int) (8.0 * kSampleRate);
+    int quietSamples = 0;
+
     TempoDelay delay;
     Widener widener;
     SynthFxUtil::DelayLine predelayL, predelayR;

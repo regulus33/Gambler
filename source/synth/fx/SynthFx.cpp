@@ -22,10 +22,18 @@ void SynthFx::reset() noexcept {
     lowCutR.reset();
     cloud->reset();
     galactic->reset();
+    quietSamples = 0;
 }
 
 void SynthFx::process (const SynthParams::SynthSettings& s, const float* mono, float* outL, float* outR, int n) noexcept {
     const auto& f = s.fx;
+    float peak = 0.0f;
+    for (int i = 0; i < n; ++i) peak = std::max (peak, std::abs (mono[i]));
+    if (peak < kQuiet && isAsleep()) {
+        std::fill (outL, outL + n, 0.0f);
+        std::fill (outR, outR + n, 0.0f);
+        return;
+    }
     std::copy (mono, mono + n, outL);
     std::copy (mono, mono + n, outR);
 
@@ -62,6 +70,10 @@ void SynthFx::process (const SynthParams::SynthSettings& s, const float* mono, f
                            sendL, sendR, wetL, wetR, n);
         gain = kGalacticGain;
     }
+
+    peak = std::max (peak, delay.echoPeak());
+    for (int i = 0; i < n; ++i) peak = std::max ({ peak, std::abs (wetL[i]), std::abs (wetR[i]) });
+    quietSamples = peak < kQuiet ? std::min (quietSamples + n, kSleepAfterSamples) : 0;
 
     const float dry = SynthFxUtil::dryGain (f.reverbMix), wet = SynthFxUtil::wetGain (f.reverbMix) * gain;
     for (int i = 0; i < n; ++i) {

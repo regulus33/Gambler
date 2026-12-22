@@ -303,6 +303,8 @@ void PluginProcessor::detectDawTransport() {
     bool dawIsPlaying = position.hasValue() && position->getIsPlaying();
 
     if (dawIsPlaying && !previousDawIsPlaying) {
+        // This block's pulses haven't been played yet, so the first of them plays step 1.
+        if (getState().getRestartOnPlay()) getState().reset();
         auto currentState = sequencerState.load();
         if (currentState == PlaybackState::Stopped || currentState == PlaybackState::Paused) {
             sequencerState.store(PlaybackState::Playing);
@@ -1098,9 +1100,17 @@ void PluginProcessor::loadStateFromXml (const juce::XmlElement& xml) {
         auto keep = [&] (const juce::String& id) {
             if (auto* current = apvts.getRawParameterValue (id)) {
                 auto saved = tree.getChildWithProperty ("id", id);
-                if (saved.isValid()) saved.setProperty ("value", current->load(), nullptr);
+                if (! saved.isValid()) { // a preset from before the setting existed would reset it
+                    saved = juce::ValueTree ("PARAM", { { "id", id } });
+                    tree.appendChild (saved, nullptr);
+                }
+                saved.setProperty ("value", current->load(), nullptr);
             }
         };
+        // Nor does a preset pick the clock: one saved in the standalone (internal clock) would take the
+        // plugin off its host's clock, and one saved in a plugin would leave the standalone waiting.
+        keep (Params::Keys::ID::CLOCK_MODE);
+        keep (Params::Keys::ID::PREF_RESTART_ON_PLAY);
         keep (SynthParams::ID::ON);
         keep (SynthParams::ID::SCENE);
         for (const auto& entry : SynthParams::uiLayout()) keep (entry.id);

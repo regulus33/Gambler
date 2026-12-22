@@ -295,6 +295,9 @@ TEST_CASE ("Transport and settings actions reach the engine", "[bridge]") {
     REQUIRE (static_cast<int> (s["subdivision"]) == 1);
     REQUIRE (static_cast<bool> (s["latch"]));
     REQUIRE (static_cast<bool> (s["followStep"]));
+    REQUIRE (static_cast<bool> (s["restartOnPlay"])); // on by default
+    f.send ("setParam", payload ({ { "id", "restartOnPlay" }, { "value", false } }));
+    REQUIRE_FALSE (static_cast<bool> (f.snapshot()["restartOnPlay"]));
 
     f.send ("roll", payload ({ { "on", true } }));
     REQUIRE (static_cast<bool> (f.snapshot()["roll"]));
@@ -509,6 +512,46 @@ TEST_CASE ("A tick is reported to the UI", "[bridge]") {
 
     REQUIRE (std::count (f.events.begin(), f.events.end(), juce::String ("tick")) == 1);
     REQUIRE (static_cast<int> (f.snapshot()["currentStep"]) >= 0);
+}
+
+TEST_CASE ("Playing sends ticks, not the whole state every step", "[bridge]") {
+    BridgeFixture f;
+    f.send ("setParam", payload ({ { "id", "clockMode" }, { "value", 0 } }));
+    f.send ("playPause");
+    f.processor.prepareToPlay (48000.0, 6000); // 120 bpm: a block is one 1/16
+    juce::AudioBuffer<float> buffer (2, 6000);
+    const auto step = [&] {
+        juce::MidiBuffer midiBuffer;
+        f.processor.processBlock (buffer, midiBuffer);
+        f.bridge.flush();
+    };
+    const auto states = [&] { return std::count (f.events.begin(), f.events.end(), juce::String ("state")); };
+    const auto ticks = [&] { return std::count (f.events.begin(), f.events.end(), juce::String ("tick")); };
+    for (int i = 0; i < 3; ++i) step();
+    f.events.clear();
+
+    for (int i = 0; i < 8; ++i) step();
+    REQUIRE (ticks() == 8);
+    REQUIRE (states() == 0);
+
+    SECTION ("an edit still sends it") {
+        f.state().setStepNote (3, 0, 72);
+        f.bridge.flush();
+        REQUIRE (states() == 1);
+    }
+    SECTION ("so do steps the UI missed") {
+        juce::MidiBuffer midiBuffer;
+        f.processor.processBlock (buffer, midiBuffer);
+        f.processor.processBlock (buffer, midiBuffer);
+        f.bridge.flush();
+        REQUIRE (states() == 1);
+    }
+    SECTION ("and the transport changing on its own") {
+        f.processor.stopSequencer();
+        f.bridge.flush();
+        REQUIRE (states() == 1);
+        REQUIRE (f.snapshot()["transport"].toString() == "stopped");
+    }
 }
 
 // ============================================================================

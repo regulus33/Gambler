@@ -150,6 +150,7 @@
       <fieldset>
         <legend>Clock</legend>
         <div class="row"><span>Source</span><div id="set-clock" class="seg" data-param="clockMode"><button data-v="0">Internal</button><button data-v="1">Host</button><button data-v="2">MIDI clock</button></div></div>
+        <div class="row"><label for="set-restart">Restart from step 1 when the host plays</label><input id="set-restart" class="switch" type="checkbox"></div>
         <div class="row"><label for="set-bpm">Tempo</label><input id="set-bpm" type="number" min="20" max="999" step="1" inputmode="numeric"></div>
         <div class="row"><span>Step size</span><div id="set-subdiv" class="seg" data-param="subdivision"><button data-v="0">1/4</button><button data-v="1">1/8</button><button data-v="2">1/16</button><button data-v="3">1/32</button></div></div>
       </fieldset>

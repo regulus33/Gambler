@@ -1,4 +1,7 @@
 file(GLOB_RECURSE BenchmarkFiles CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/benchmarks/Catch2Main.cpp" "${CMAKE_CURRENT_SOURCE_DIR}/benchmarks/*.h")
+if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
+    list(APPEND BenchmarkFiles "${CMAKE_CURRENT_SOURCE_DIR}/benchmarks/CpuUse.mm") # engine and GUI CPU use
+endif()
 
 # Organize the test source in the Tests/ folder in the IDE
 source_group(TREE ${CMAKE_CURRENT_SOURCE_DIR}/benchmarks PREFIX "" FILES ${BenchmarkFiles})

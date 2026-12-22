@@ -113,6 +113,7 @@ namespace Params
             // ========================================
             inline const String PREF_PREVIEW_NOTES = "pref_preview_notes";
             inline const String PREF_FOLLOW_STEP = "pref_follow_step";
+            inline const String PREF_RESTART_ON_PLAY = "pref_restart_on_play";
             inline const String PREF_NOTE_LENGTH = "pref_note_length";
             // Bake: commit notes to the scale and ranges when written. The ID predates the
             // merge of Bake scale and Bake range; it stays so saved sessions keep the setting.
@@ -238,6 +239,7 @@ namespace Params
             // User preferences
             inline const String PREF_PREVIEW_NOTES = "Preview Notes";
             inline const String PREF_FOLLOW_STEP = "Follow Step";
+            inline const String PREF_RESTART_ON_PLAY = "Restart On Host Play";
             inline const String PREF_NOTE_LENGTH = "Note Length";
             inline const String PREF_BAKE = "Bake";
 
@@ -411,6 +413,9 @@ namespace Params
         // Added after 1.0: version 2, so AU hosts see a new parameter
         params.push_back(make_unique<AudioParameterFloat>(ParameterID{Keys::ID::SCENE_POS, 2}, "Scene",
             NormalisableRange<float>(0.0f, 1.0f), 0.0f));
+        // Host clock: pressing play in the host starts from step 1 (on) or carries on where it stopped (off).
+        params.push_back(make_unique<AudioParameterBool>(ParameterID{Keys::ID::PREF_RESTART_ON_PLAY, 2},
+            Keys::LABEL::PREF_RESTART_ON_PLAY, true));
 
         return { params.begin(), params.end() };
     }

@@ -54,5 +54,6 @@ Working list for the next updates. Talk each item through before building it.
 - [x] Upload dSYMs with builds.
 - [x] Fix the flaky timer test.
 - [x] Write the "What's New" text. 1.0.1 (6.1) uploaded 2026-12-12.
+- [x] 1.1.0 (synth, Locks, scenes, Zoom, Chaos; iPad only): nine new screenshots (Synth, Locks and Mod added; captures from the web UI against the mock, scripted), listing copy and review notes say the standalone has a synth now, What's New written.
 - [ ] Move CI to Xcode 27 before April 2027.
 - [ ] Check landscape scrolling on the iPad.

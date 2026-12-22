@@ -252,3 +252,51 @@ SCENARIO("MIDI-mapped octave slider ignores rest steps",
         }
     }
 }
+
+// Saved sessions and presets depend on these exact names, so they are spelled out here.
+SCENARIO("InternalState loads and saves every kind of value under its saved name", "[backend][internal-state]") {
+    const auto xml = juce::parseXML(R"(<InternalState step_0_note_0="61" step_63_note_7="-1" step_2_notes_len="3"
+        step_2_notes_idx="1" step_2_notes_sel="2" step_4_mod_6_type="1" step_4_mod_6_cc="74" step_4_mod_6_value="99"
+        step_4_mod_6_selected="1" step_5_chance="40" b_step_0_note_0="72" b_step_5_chance="10" b_roll_percent="30"
+        roll_percent="55" prob_9="0" prob_division_level="1" note_colour_3="-38037" seq_current_index="6"
+        seq_last_prob_index="4" seq_view_window_start="8" lock_count="1" lock_0_target="cc:74"/>)");
+    REQUIRE(xml != nullptr);
+
+    InternalState first, second;
+    first.setStepNote(1, 0, 90);          // not in the state: back to the default
+    first.setStepNoteB(1, 0, 91);
+    first.setProperty("lock_9_target", "cc:1");
+    first.setState(juce::ValueTree::fromXml(*xml));
+    second.setState(juce::ValueTree::fromXml(*first.getState().createXml())); // through XML and back
+
+    for (auto* s : { &first, &second }) {
+        CHECK(s->getStepNote(0, 0) == 61);
+        CHECK(s->getStepNote(63, 7) == -1);
+        CHECK(s->getStepNote(1, 0) == ParamConstants::DEFAULT_NOTE);
+        CHECK(s->getStepNotesLength(2) == 3);
+        CHECK(s->getStepNotesCurrentIndex(2) == 1);
+        CHECK(s->getSelectedSubstepIndex(2) == 2);
+        CHECK(s->getStepModType(4, 6) == 1);
+        CHECK(s->getStepModCC(4, 6) == 74);
+        CHECK(s->getStepModValue(4, 6) == 99);
+        CHECK(s->getStepModSelected(4, 6));
+        CHECK_FALSE(s->getStepModSelected(4, 5));
+        CHECK(s->getStepChance(5) == 40);
+        CHECK(s->rawStepNoteB(0, 0) == 72);
+        CHECK(s->rawStepNoteB(1, 0) == InternalState::sameAsA);
+        CHECK(s->rawStepChanceB(5) == 10);
+        CHECK(s->getRollPercentB() == 30);
+        CHECK(s->sceneBChanges() == 3);
+        CHECK(s->getRollPercent() == 55);
+        CHECK_FALSE(s->getPlayProbability(9));
+        CHECK(s->getPlayProbability(10));
+        CHECK(s->getProbabilityDivisionLevel() == 1);
+        CHECK(static_cast<int>(s->getNoteColour(3).getARGB()) == -38037);
+        CHECK(s->getCurrentIndex() == 6);
+        CHECK(s->getLastProbabilityIndex() == 4);
+        CHECK(s->getViewWindowStart() == 8);
+        CHECK(s->getProperty("lock_0_target").toString() == "cc:74");
+        CHECK_FALSE(s->hasProperty("lock_9_target"));
+    }
+    CHECK_FALSE(first.getState().hasProperty("b_step_1_note_0")); // "same as A" isn't saved
+}

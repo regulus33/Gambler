@@ -1,5 +1,6 @@
 #pragma once
 
+#include "backend/SharedCallback.h"
 #include "backend/Clock.h"
 #include "backend/DawSync.h"
 #include "backend/InternalState.h"
@@ -82,28 +83,28 @@ public:
 
     // Callback for UI updates when sequence ticks (called from audio thread)
     // The callback should be thread-safe (e.g., trigger an AsyncUpdater)
-    std::function<void()> onSequenceTick;
+    SharedCallback onSequenceTick;
 
     // Callback for UI updates when note-off is sent (called from audio thread)
     // Used to clear the active note highlight in the UI
-    std::function<void()> onNoteOff;
+    SharedCallback onNoteOff;
 
     // Callback for UI updates when MIDI learn mapping is created (called from audio thread)
     // The callback should be thread-safe (e.g., trigger an AsyncUpdater)
-    std::function<void()> onMidiLearned;
+    SharedCallback onMidiLearned;
 
     // Callbacks for preset cycling (triggered by MIDI or DAW automation)
     // These should be wired up by the UI to cycle through presets
-    std::function<void()> onPresetCycleUp;
-    std::function<void()> onPresetCycleDown;
+    SharedCallback onPresetCycleUp;
+    SharedCallback onPresetCycleDown;
 
     // Callbacks for transport controls (triggered by MIDI or DAW automation)
     // These should be wired up by the UI to update button visual state
-    std::function<void()> onPlayPauseTriggered;
-    std::function<void()> onStopTriggered;
+    SharedCallback onPlayPauseTriggered;
+    SharedCallback onStopTriggered;
 
     // Called (often from the audio thread) when the chord held on MIDI input changes.
-    std::function<void()> onChordChanged;
+    SharedCallback onChordChanged;
 
     /**
      * Forget every MIDI note we think is held: clears the chord used by range

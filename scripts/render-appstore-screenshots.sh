@@ -3,7 +3,10 @@
 # into packaging/appstore/screenshots/ at iPad 13" landscape size (2752 x 2064, opaque PNG).
 #
 # The app captures inside them are iPad mini landscape shots in packaging/appstore/source/:
-#   mini-scale.png   (Scale view)    mini-melody.png   (Melody view)
+#   mini-scale.png (Scale view)  mini-melody.png (Melody)  mini-synth.png (Synth, Filter & Amp tab)
+#   mini-mod.png (Synth, Mod tab)  mini-locks.png (Locks)
+# These were captured from the web UI against the mock engine at iPad mini landscape size
+# (1133 x 744 points at 2x) with a scripted demo sequence, synth patch and lanes.
 # Retake them from the iPad mini simulator (rotated to landscape) with:
 #   xcrun simctl io booted screenshot /tmp/shot.png && sips -r 90 /tmp/shot.png --out packaging/appstore/source/mini-scale.png
 # (simctl saves in the device's native portrait orientation, so rotate with -r 90 or -r 270, whichever comes out upright.)
@@ -14,7 +17,7 @@ KIT="$ROOT/packaging/appstore"
 OUT="$KIT/screenshots"
 CHROME="${CHROME:-/Applications/Google Chrome.app/Contents/MacOS/Google Chrome}"
 W=2752; H=2064
-COUNT=6
+COUNT=9
 
 mkdir -p "$OUT"
 rm -f "$OUT"/*.png

@@ -126,6 +126,8 @@ button:focus-visible, input:focus-visible, select:focus-visible, [tabindex]:focu
 .keys-wrap { position: relative; flex: 1; min-height: 0; touch-action: none; }
 .keys { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
 .keys path { stroke: #000; stroke-width: 1; vector-effect: non-scaling-stroke; transition: fill 0.14s ease-out; cursor: pointer; }
+/* While playing the active key changes every step, so the fade would never end and repaint nonstop. */
+.is-playing .keys path { transition: none; }
 .key-labels { position: absolute; inset: 0; pointer-events: none; }
 .key-label {
   position: absolute; transform: translate(-50%, -50%);
@@ -689,6 +691,10 @@ legend { padding: 14px 0 6px; font-size: 10px; font-weight: 700; letter-spacing:
 .lock-range span { position: absolute; inset: 0; display: flex; align-items: center; justify-content: space-between; padding: 0 6px; font-size: 10px; font-weight: 700; color: var(--ink); pointer-events: none; }
 .lock-canvas { position: relative; min-width: 0; touch-action: none; cursor: crosshair; }
 .lock-canvas canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+/* the playhead: its own layers, so moving it doesn't redraw the line */
+.lock-playhead, .lock-dot { position: absolute; left: 0; top: 0; pointer-events: none; will-change: transform; }
+.lock-playhead { height: 100%; width: 1.5px; margin-left: -0.75px; background: rgba(255, 245, 225, 0.85); }
+.lock-dot { width: 8px; height: 8px; margin: -4px 0 0 -4px; border-radius: 50%; background: var(--cream); }
 .lock-readout { position: absolute; top: 4px; right: 6px; padding: 1px 6px; border-radius: 4px; background: rgba(0, 0, 0, 0.6); color: var(--cream); font-size: 11.5px; font-weight: 700; pointer-events: none; }
 .lock-menu .model-row .chip { color: var(--ink); }
 .lock-menu .model-row .chip.is-on { color: var(--on-colour); }

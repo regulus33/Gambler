@@ -36,6 +36,9 @@ public:
         return std::min (kMaxSeconds, beats * 60.0f / (float) std::max (bpm, 1.0));
     }
 
+    // The loudest echo in the last process(), whatever the mix.
+    float echoPeak() const noexcept { return peak; }
+
     // In place on a stereo pair.
     void process (const SynthParams::SynthSettings::Fx& s, double bpm, float* l, float* r, int n) noexcept {
         const float target = std::max (1.0f, delaySeconds (s.delayDivision, bpm) * sampleRate);
@@ -44,11 +47,13 @@ public:
         lpR.setCutoff (toneHz, sampleRate);
         const float fb = std::clamp (s.delayFeedback, 0.0f, 0.95f);
         const float dry = SynthFxUtil::dryGain (s.delayMix), wet = SynthFxUtil::wetGain (s.delayMix);
+        peak = 0.0f;
         const bool pingPong = s.delayStyle == SynthParams::DelayStyle::PingPong;
 
         for (int i = 0; i < n; ++i) {
             const float d = time.next (target);
             const float echoL = left.read (d - 1.0f), echoR = right.read (d - 1.0f);
+            peak = std::max ({ peak, std::abs (echoL), std::abs (echoR) });
             float inL, inR;
             if (pingPong) {
                 inL = 0.5f * (l[i] + r[i]) + fb * echoR;
@@ -66,6 +71,7 @@ public:
 
 private:
     float sampleRate = 48000.0f;
+    float peak = 0.0f;
     SynthFxUtil::DelayLine left, right;
     SynthFxUtil::OnePoleLowPass lpL, lpR;
     SynthFxUtil::OnePoleHighPass hpL, hpR;

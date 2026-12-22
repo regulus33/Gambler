@@ -1,14 +1,50 @@
 #include "InternalState.h"
+#include <unordered_map>
 
-InternalState::InternalState()
-    : tree(IDs::ROOT_TYPE)
-{
-    tree.addListener(this);
+const std::array<InternalState::SlotInfo, InternalState::kNumSlots>& InternalState::slots() {
+    static const auto table = [] {
+        std::array<SlotInfo, kNumSlots> t;
+        const auto put = [&t](int slot, SlotInfo info) { t[static_cast<size_t>(slot)] = std::move(info); };
+        for (int i = 0; i < kSteps; ++i) {
+            for (int n = 0; n < kSubs; ++n) {
+                put(kNote + i * kSubs + n, { IDs::stepNote(i, n), ParamConstants::DEFAULT_NOTE });
+                put(kNoteB + i * kSubs + n, { IDs::sceneB(IDs::stepNote(i, n)), sameAsA, false, true });
+            }
+            for (int m = 0; m < kMods; ++m) {
+                put(kModType + i * kMods + m, { IDs::stepMod(i, m, "type"), 0 });
+                put(kModCC + i * kMods + m, { IDs::stepMod(i, m, "cc"), 1 });
+                put(kModValue + i * kMods + m, { IDs::stepMod(i, m, "value"), 64 });
+                put(kModSelected + i * kMods + m, { IDs::stepMod(i, m, "selected"), 0, true });
+            }
+            put(kNotesLength + i, { IDs::stepNotesLength(i), 1 });
+            put(kCycleIndex + i, { IDs::stepNotesCurrentIndex(i), -1 });
+            put(kSelectedSub + i, { IDs::selectedSubstepIndex(i), 0, false, true });
+            put(kChance + i, { IDs::stepChance(i), 100 }); // every step plays every pass
+            put(kChanceB + i, { IDs::sceneB(IDs::stepChance(i)), sameAsA, false, true });
+            put(kLegacyGrid + i, { IDs::playProbability(i), 1, true });
+        }
+        for (int i = 0; i < 12; ++i) put(kColour + i, { IDs::noteColour(i), defaultNoteColours[i] });
+        put(kCurrentIndex, { IDs::SEQ_CURRENT_INDEX, -1 });
+        put(kLastProbIndex, { IDs::SEQ_LAST_PROB_INDEX, -1 });
+        put(kViewWindowStart, { IDs::SEQ_VIEW_WINDOW_START, 0 });
+        put(kRollPercent, { IDs::ROLL_PERCENT, 100 }); // Roll fills every rolled step
+        put(kRollPercentB, { IDs::sceneB(IDs::ROLL_PERCENT), sameAsA, false, true });
+        put(kLegacyGridLevel, { IDs::PROB_DIVISION_LEVEL, 0 });
+        return t;
+    }();
+    return table;
+}
+
+InternalState::InternalState() : extras(IDs::ROOT_TYPE) {
     initializeDefaults();
 }
 
-InternalState::~InternalState() {
-    tree.removeListener(this);
+void InternalState::set(int slot, int value) {
+    if (values[static_cast<size_t>(slot)].exchange(value, std::memory_order_relaxed) == value) return;
+    if (slot == kCurrentIndex || (slot >= kCycleIndex && slot < kCycleIndex + kSteps))
+        listeners.call([](Listener& l) { l.playheadMoved(); });
+    else
+        notifyListeners();
 }
 
 // ========================================
@@ -27,7 +63,15 @@ void InternalState::notifyListeners() {
     listeners.call([](Listener& l) { l.internalStateChanged(); });
 }
 
-void InternalState::valueTreePropertyChanged(juce::ValueTree& /*treeChanged*/, const juce::Identifier& /*property*/) {
+void InternalState::setProperty(const juce::Identifier& id, const juce::var& value) {
+    if (extras.hasProperty(id) && extras.getProperty(id) == value) return;
+    extras.setProperty(id, value, nullptr);
+    notifyListeners();
+}
+
+void InternalState::removeProperty(const juce::Identifier& id) {
+    if (! extras.hasProperty(id)) return;
+    extras.removeProperty(id, nullptr);
     notifyListeners();
 }
 
@@ -38,50 +82,45 @@ void InternalState::valueTreePropertyChanged(juce::ValueTree& /*treeChanged*/, c
 int InternalState::getStepNote(int stepIndex, int substepIndex) const {
     if (stepIndex < 0 || stepIndex >= ParamConstants::MAX_STEPS) return ParamConstants::DEFAULT_NOTE;
     if (substepIndex < 0 || substepIndex >= ParamConstants::MAX_SUBSTEPS) return ParamConstants::DEFAULT_NOTE;
-    return tree.getProperty(IDs::stepNote(stepIndex, substepIndex), ParamConstants::DEFAULT_NOTE);
+    return get(kNote + stepIndex * kSubs + substepIndex);
 }
 
 void InternalState::setStepNote(int stepIndex, int substepIndex, int noteNumber) {
     if (stepIndex < 0 || stepIndex >= ParamConstants::MAX_STEPS) return;
     if (substepIndex < 0 || substepIndex >= ParamConstants::MAX_SUBSTEPS) return;
-    tree.setProperty(IDs::stepNote(stepIndex, substepIndex),
-                     juce::jlimit(-1, 127, noteNumber), nullptr);
+    set(kNote + stepIndex * kSubs + substepIndex, juce::jlimit(-1, 127, noteNumber));
 }
 
 int InternalState::getStepNotesLength(int stepIndex) const {
     if (stepIndex < 0 || stepIndex >= ParamConstants::MAX_STEPS) return 1;
     // Clamp on read too: setState() swallows whole trees from preset XML,
     // and a 0 here reaches (x + 1) % count on the audio thread.
-    return juce::jlimit(1, ParamConstants::MAX_SUBSTEPS,
-                        static_cast<int>(tree.getProperty(IDs::stepNotesLength(stepIndex), 1)));
+    return juce::jlimit(1, ParamConstants::MAX_SUBSTEPS, get(kNotesLength + stepIndex));
 }
 
 void InternalState::setStepNotesLength(int stepIndex, int length) {
     if (stepIndex < 0 || stepIndex >= ParamConstants::MAX_STEPS) return;
-    tree.setProperty(IDs::stepNotesLength(stepIndex),
-                     juce::jlimit(1, ParamConstants::MAX_SUBSTEPS, length), nullptr);
+    set(kNotesLength + stepIndex, juce::jlimit(1, ParamConstants::MAX_SUBSTEPS, length));
 }
 
 int InternalState::getStepNotesCurrentIndex(int stepIndex) const {
     if (stepIndex < 0 || stepIndex >= ParamConstants::MAX_STEPS) return -1;
-    return tree.getProperty(IDs::stepNotesCurrentIndex(stepIndex), -1);
+    return get(kCycleIndex + stepIndex);
 }
 
 void InternalState::setStepNotesCurrentIndex(int stepIndex, int index) {
     if (stepIndex < 0 || stepIndex >= ParamConstants::MAX_STEPS) return;
-    tree.setProperty(IDs::stepNotesCurrentIndex(stepIndex),
-                     juce::jlimit(-1, ParamConstants::MAX_SUBSTEPS - 1, index), nullptr);
+    set(kCycleIndex + stepIndex, juce::jlimit(-1, ParamConstants::MAX_SUBSTEPS - 1, index));
 }
 
 int InternalState::getSelectedSubstepIndex(int stepIndex) const {
     if (stepIndex < 0 || stepIndex >= ParamConstants::MAX_STEPS) return 0;
-    return tree.getProperty(IDs::selectedSubstepIndex(stepIndex), 0);
+    return get(kSelectedSub + stepIndex);
 }
 
 void InternalState::setSelectedSubstepIndex(int stepIndex, int index) {
     if (stepIndex < 0 || stepIndex >= ParamConstants::MAX_STEPS) return;
-    tree.setProperty(IDs::selectedSubstepIndex(stepIndex),
-                     juce::jlimit(0, ParamConstants::MAX_SUBSTEPS - 1, index), nullptr);
+    set(kSelectedSub + stepIndex, juce::jlimit(0, ParamConstants::MAX_SUBSTEPS - 1, index));
 }
 
 // ========================================
@@ -91,49 +130,49 @@ void InternalState::setSelectedSubstepIndex(int stepIndex, int index) {
 int InternalState::getStepModType(int stepIndex, int modIndex) const {
     if (stepIndex < 0 || stepIndex >= ParamConstants::MAX_STEPS) return 0;
     if (modIndex < 0 || modIndex >= ParamConstants::NUM_MODULATIONS) return 0;
-    return tree.getProperty(IDs::stepModType(stepIndex, modIndex), 0);
+    return get(kModType + stepIndex * kMods + modIndex);
 }
 
 void InternalState::setStepModType(int stepIndex, int modIndex, int type) {
     if (stepIndex < 0 || stepIndex >= ParamConstants::MAX_STEPS) return;
     if (modIndex < 0 || modIndex >= ParamConstants::NUM_MODULATIONS) return;
-    tree.setProperty(IDs::stepModType(stepIndex, modIndex), type, nullptr);
+    set(kModType + stepIndex * kMods + modIndex, type);
 }
 
 int InternalState::getStepModCC(int stepIndex, int modIndex) const {
     if (stepIndex < 0 || stepIndex >= ParamConstants::MAX_STEPS) return 1;
     if (modIndex < 0 || modIndex >= ParamConstants::NUM_MODULATIONS) return 1;
-    return tree.getProperty(IDs::stepModCC(stepIndex, modIndex), 1);
+    return get(kModCC + stepIndex * kMods + modIndex);
 }
 
 void InternalState::setStepModCC(int stepIndex, int modIndex, int cc) {
     if (stepIndex < 0 || stepIndex >= ParamConstants::MAX_STEPS) return;
     if (modIndex < 0 || modIndex >= ParamConstants::NUM_MODULATIONS) return;
-    tree.setProperty(IDs::stepModCC(stepIndex, modIndex), juce::jlimit(0, 127, cc), nullptr);
+    set(kModCC + stepIndex * kMods + modIndex, juce::jlimit(0, 127, cc));
 }
 
 int InternalState::getStepModValue(int stepIndex, int modIndex) const {
     if (stepIndex < 0 || stepIndex >= ParamConstants::MAX_STEPS) return 64;
     if (modIndex < 0 || modIndex >= ParamConstants::NUM_MODULATIONS) return 64;
-    return tree.getProperty(IDs::stepModValue(stepIndex, modIndex), 64);
+    return get(kModValue + stepIndex * kMods + modIndex);
 }
 
 void InternalState::setStepModValue(int stepIndex, int modIndex, int value) {
     if (stepIndex < 0 || stepIndex >= ParamConstants::MAX_STEPS) return;
     if (modIndex < 0 || modIndex >= ParamConstants::NUM_MODULATIONS) return;
-    tree.setProperty(IDs::stepModValue(stepIndex, modIndex), juce::jlimit(0, 127, value), nullptr);
+    set(kModValue + stepIndex * kMods + modIndex, juce::jlimit(0, 127, value));
 }
 
 bool InternalState::getStepModSelected(int stepIndex, int modIndex) const {
     if (stepIndex < 0 || stepIndex >= ParamConstants::MAX_STEPS) return false;
     if (modIndex < 0 || modIndex >= ParamConstants::NUM_MODULATIONS) return false;
-    return tree.getProperty(IDs::stepModSelected(stepIndex, modIndex), false);
+    return get(kModSelected + stepIndex * kMods + modIndex) != 0;
 }
 
 void InternalState::setStepModSelected(int stepIndex, int modIndex, bool selected) {
     if (stepIndex < 0 || stepIndex >= ParamConstants::MAX_STEPS) return;
     if (modIndex < 0 || modIndex >= ParamConstants::NUM_MODULATIONS) return;
-    tree.setProperty(IDs::stepModSelected(stepIndex, modIndex), selected, nullptr);
+    set(kModSelected + stepIndex * kMods + modIndex, selected ? 1 : 0);
 }
 
 // ========================================
@@ -141,27 +180,27 @@ void InternalState::setStepModSelected(int stepIndex, int modIndex, bool selecte
 // ========================================
 
 int InternalState::getCurrentIndex() const {
-    return tree.getProperty(IDs::SEQ_CURRENT_INDEX, -1);
+    return get(kCurrentIndex);
 }
 
 void InternalState::setCurrentIndex(int index) {
-    tree.setProperty(IDs::SEQ_CURRENT_INDEX, index, nullptr);
+    set(kCurrentIndex, index);
 }
 
 int InternalState::getLastProbabilityIndex() const {
-    return tree.getProperty(IDs::SEQ_LAST_PROB_INDEX, -1);
+    return get(kLastProbIndex);
 }
 
 void InternalState::setLastProbabilityIndex(int index) {
-    tree.setProperty(IDs::SEQ_LAST_PROB_INDEX, index, nullptr);
+    set(kLastProbIndex, index);
 }
 
 int InternalState::getViewWindowStart() const {
-    return tree.getProperty(IDs::SEQ_VIEW_WINDOW_START, 0);
+    return get(kViewWindowStart);
 }
 
 void InternalState::setViewWindowStart(int start) {
-    tree.setProperty(IDs::SEQ_VIEW_WINDOW_START, juce::jlimit(0, 56, start), nullptr);
+    set(kViewWindowStart, juce::jlimit(0, 56, start));
 }
 
 // ========================================
@@ -170,20 +209,20 @@ void InternalState::setViewWindowStart(int start) {
 
 int InternalState::getStepChance(int stepIndex) const {
     if (stepIndex < 0 || stepIndex >= ParamConstants::MAX_STEPS) return 100;
-    return juce::jlimit(0, 100, static_cast<int>(tree.getProperty(IDs::stepChance(stepIndex), 100)));
+    return juce::jlimit(0, 100, get(kChance + stepIndex));
 }
 
 void InternalState::setStepChance(int stepIndex, int chance) {
     if (stepIndex < 0 || stepIndex >= ParamConstants::MAX_STEPS) return;
-    tree.setProperty(IDs::stepChance(stepIndex), juce::jlimit(0, 100, chance), nullptr);
+    set(kChance + stepIndex, juce::jlimit(0, 100, chance));
 }
 
 int InternalState::getRollPercent() const {
-    return juce::jlimit(0, 100, static_cast<int>(tree.getProperty(IDs::ROLL_PERCENT, 100)));
+    return juce::jlimit(0, 100, get(kRollPercent));
 }
 
 void InternalState::setRollPercent(int percent) {
-    tree.setProperty(IDs::ROLL_PERCENT, juce::jlimit(0, 100, percent), nullptr);
+    set(kRollPercent, juce::jlimit(0, 100, percent));
 }
 
 // ========================================
@@ -191,23 +230,19 @@ void InternalState::setRollPercent(int percent) {
 // ========================================
 
 namespace {
+    bool validStep(int stepIndex) { return stepIndex >= 0 && stepIndex < ParamConstants::MAX_STEPS; }
     bool validStepSub(int stepIndex, int substepIndex) {
-        return stepIndex >= 0 && stepIndex < ParamConstants::MAX_STEPS
-            && substepIndex >= 0 && substepIndex < ParamConstants::MAX_SUBSTEPS;
+        return validStep(stepIndex) && substepIndex >= 0 && substepIndex < ParamConstants::MAX_SUBSTEPS;
     }
 }
 
 int InternalState::rawStepNoteB(int stepIndex, int substepIndex) const {
-    if (! validStepSub(stepIndex, substepIndex)) return sameAsA;
-    const auto* v = tree.getPropertyPointer(IDs::sceneB(IDs::stepNote(stepIndex, substepIndex)));
-    return v != nullptr ? static_cast<int>(*v) : sameAsA;
+    return validStepSub(stepIndex, substepIndex) ? get(kNoteB + stepIndex * kSubs + substepIndex) : sameAsA;
 }
 
 void InternalState::setRawStepNoteB(int stepIndex, int substepIndex, int noteOrSame) {
     if (! validStepSub(stepIndex, substepIndex)) return;
-    const auto id = IDs::sceneB(IDs::stepNote(stepIndex, substepIndex));
-    if (noteOrSame == sameAsA) tree.removeProperty(id, nullptr);
-    else tree.setProperty(id, juce::jlimit(-1, 127, noteOrSame), nullptr);
+    set(kNoteB + stepIndex * kSubs + substepIndex, noteOrSame == sameAsA ? sameAsA : juce::jlimit(-1, 127, noteOrSame));
 }
 
 int InternalState::getStepNoteB(int stepIndex, int substepIndex) const {
@@ -225,16 +260,13 @@ void InternalState::setStepNoteB(int stepIndex, int substepIndex, int noteNumber
 }
 
 int InternalState::rawStepChanceB(int stepIndex) const {
-    if (stepIndex < 0 || stepIndex >= ParamConstants::MAX_STEPS) return sameAsA;
-    const auto* v = tree.getPropertyPointer(IDs::sceneB(IDs::stepChance(stepIndex)));
-    return v != nullptr ? juce::jlimit(0, 100, static_cast<int>(*v)) : sameAsA;
+    const int b = validStep(stepIndex) ? get(kChanceB + stepIndex) : sameAsA;
+    return b == sameAsA ? b : juce::jlimit(0, 100, b);
 }
 
 void InternalState::setRawStepChanceB(int stepIndex, int chanceOrSame) {
-    if (stepIndex < 0 || stepIndex >= ParamConstants::MAX_STEPS) return;
-    const auto id = IDs::sceneB(IDs::stepChance(stepIndex));
-    if (chanceOrSame == sameAsA) tree.removeProperty(id, nullptr);
-    else tree.setProperty(id, juce::jlimit(0, 100, chanceOrSame), nullptr);
+    if (! validStep(stepIndex)) return;
+    set(kChanceB + stepIndex, chanceOrSame == sameAsA ? sameAsA : juce::jlimit(0, 100, chanceOrSame));
 }
 
 int InternalState::getStepChanceB(int stepIndex) const {
@@ -252,33 +284,28 @@ void InternalState::setStepChanceB(int stepIndex, int chance) {
 }
 
 int InternalState::getRollPercentB() const {
-    const auto* v = tree.getPropertyPointer(IDs::sceneB(IDs::ROLL_PERCENT));
-    return v != nullptr ? juce::jlimit(0, 100, static_cast<int>(*v)) : getRollPercent();
+    const int b = get(kRollPercentB);
+    return b != sameAsA ? juce::jlimit(0, 100, b) : getRollPercent();
 }
 
 bool InternalState::hasRollPercentB() const {
-    return tree.hasProperty(IDs::sceneB(IDs::ROLL_PERCENT));
+    return get(kRollPercentB) != sameAsA;
 }
 
 void InternalState::setRollPercentB(int percent) {
     percent = juce::jlimit(0, 100, percent);
-    const auto id = IDs::sceneB(IDs::ROLL_PERCENT);
-    if (percent == getRollPercent()) tree.removeProperty(id, nullptr);
-    else tree.setProperty(id, percent, nullptr);
+    set(kRollPercentB, percent == getRollPercent() ? sameAsA : percent);
 }
 
 int InternalState::sceneBChanges() const {
     int count = 0;
-    for (int i = 0; i < tree.getNumProperties(); ++i)
-        if (tree.getPropertyName(i).toString().startsWith("b_")) ++count;
+    for (int slot = kNoteB; slot <= kRollPercentB; ++slot) // B's notes, chances and Roll odds
+        if (get(slot) != sameAsA) ++count;
     return count;
 }
 
 void InternalState::clearSceneB() {
-    juce::Array<juce::Identifier> names;
-    for (int i = 0; i < tree.getNumProperties(); ++i)
-        if (tree.getPropertyName(i).toString().startsWith("b_")) names.add(tree.getPropertyName(i));
-    for (const auto& name : names) tree.removeProperty(name, nullptr);
+    for (int slot = kNoteB; slot <= kRollPercentB; ++slot) set(slot, sameAsA);
 }
 
 // ========================================
@@ -287,20 +314,20 @@ void InternalState::clearSceneB() {
 
 bool InternalState::getPlayProbability(int index) const {
     if (index < 0 || index >= ParamConstants::MAX_STEPS) return true;
-    return tree.getProperty(IDs::playProbability(index), true);
+    return get(kLegacyGrid + index) != 0;
 }
 
 void InternalState::setPlayProbability(int index, bool enabled) {
     if (index < 0 || index >= ParamConstants::MAX_STEPS) return;
-    tree.setProperty(IDs::playProbability(index), enabled, nullptr);
+    set(kLegacyGrid + index, enabled ? 1 : 0);
 }
 
 int InternalState::getProbabilityDivisionLevel() const {
-    return tree.getProperty(IDs::PROB_DIVISION_LEVEL, 0);
+    return get(kLegacyGridLevel);
 }
 
 void InternalState::setProbabilityDivisionLevel(int level) {
-    tree.setProperty(IDs::PROB_DIVISION_LEVEL, juce::jlimit(0, 2, level), nullptr);
+    set(kLegacyGridLevel, juce::jlimit(0, 2, level));
 }
 
 // ========================================
@@ -310,19 +337,19 @@ void InternalState::setProbabilityDivisionLevel(int level) {
 juce::Colour InternalState::getNoteColour(int chromaticNote) const {
     int index = chromaticNote % 12;
     if (index < 0) index += 12;
-    int argb = tree.getProperty(IDs::noteColour(index), defaultNoteColours[index]);
+    int argb = get(kColour + index);
     return juce::Colour(static_cast<juce::uint32>(argb));
 }
 
 void InternalState::setNoteColour(int chromaticNote, juce::Colour colour) {
     int index = chromaticNote % 12;
     if (index < 0) index += 12;
-    tree.setProperty(IDs::noteColour(index), static_cast<int>(colour.getARGB()), nullptr);
+    set(kColour + index, static_cast<int>(colour.getARGB()));
 }
 
 void InternalState::resetNoteColours() {
     for (int i = 0; i < 12; ++i)
-        tree.setProperty(IDs::noteColour(i), defaultNoteColours[i], nullptr);
+        set(kColour + i, defaultNoteColours[i]);
 }
 
 // ========================================
@@ -330,32 +357,64 @@ void InternalState::resetNoteColours() {
 // ========================================
 
 juce::ValueTree InternalState::getState() const {
-    return tree.createCopy();
+    auto state = extras.createCopy();
+    for (int i = 0; i < kNumSlots; ++i) {
+        const auto& slot = slots()[static_cast<size_t>(i)];
+        const int value = get(i);
+        if (slot.optional && value == slot.fallback) continue;
+        state.setProperty(slot.name, slot.isBool ? juce::var(value != 0) : juce::var(value), nullptr);
+    }
+    return state;
 }
 
 void InternalState::setState(const juce::ValueTree& state) {
     if (! state.hasType(IDs::ROOT_TYPE)) return;
-    tree.copyPropertiesFrom(state, nullptr);
+
+    // Identifiers are pooled, so equal names have the same address
+    static const auto slotByName = [] {
+        std::unordered_map<const void*, int> map;
+        for (int i = 0; i < kNumSlots; ++i)
+            map[slots()[static_cast<size_t>(i)].name.getCharPointer().getAddress()] = i;
+        return map;
+    }();
+
+    // Work everything out first, so the audio thread sees each value change once, straight to its
+    // new one. What the state doesn't have goes back to its fallback.
+    std::array<int, kNumSlots> loaded;
+    for (int i = 0; i < kNumSlots; ++i) loaded[static_cast<size_t>(i)] = slots()[static_cast<size_t>(i)].fallback;
+    juce::ValueTree plain(IDs::ROOT_TYPE);
+    for (int p = 0; p < state.getNumProperties(); ++p) {
+        const auto name = state.getPropertyName(p);
+        const auto& value = state.getProperty(name);
+        const auto found = slotByName.find(name.getCharPointer().getAddress());
+        if (found == slotByName.end()) {
+            plain.setProperty(name, value, nullptr);
+            continue;
+        }
+        const auto i = static_cast<size_t>(found->second);
+        loaded[i] = slots()[i].isBool ? (static_cast<bool>(value) ? 1 : 0) : static_cast<int>(value);
+    }
 
     // Saved before per-step chance existed. The old chance grid only mattered while Roll was
     // held, so every step keeps playing every pass and the grid's share of "on" cells becomes
     // the Roll odds: old sessions sound the same, rolling or not.
-    for (int i = 0; i < ParamConstants::MAX_STEPS; ++i)
-        if (! state.hasProperty(IDs::stepChance(i)))
-            tree.setProperty(IDs::stepChance(i), 100, nullptr);
     if (! state.hasProperty(IDs::ROLL_PERCENT))
-        tree.setProperty(IDs::ROLL_PERCENT, legacyGridPercent(), nullptr);
+        loaded[kRollPercent] = legacyGridPercent(loaded.data() + kLegacyGrid, loaded[kLegacyGridLevel]);
+
+    for (size_t i = 0; i < loaded.size(); ++i) values[i].store(loaded[i], std::memory_order_relaxed);
+    extras.copyPropertiesFrom(plain, nullptr);
+    notifyListeners();
 }
 
-int InternalState::legacyGridPercent() const {
+int InternalState::legacyGridPercent(const int* grid, int gridLevel) {
     // Grid levels 0/1/2 are 8x8 / 4x4 / 2x2; each display cell is read from the top-left
     // step of its block, the same way the grid was played.
-    const int level = juce::jlimit(0, 2, static_cast<int>(tree.getProperty(IDs::PROB_DIVISION_LEVEL, 0)));
+    const int level = juce::jlimit(0, 2, gridLevel);
     const int dim = level == 1 ? 4 : level == 2 ? 2 : 8;
     const int block = 8 / dim;
     int on = 0;
     for (int cell = 0; cell < dim * dim; ++cell)
-        if (getPlayProbability((cell / dim) * block * 8 + (cell % dim) * block)) ++on;
+        if (grid[(cell / dim) * block * 8 + (cell % dim) * block] != 0) ++on;
     return juce::roundToInt(100.0 * on / (dim * dim));
 }
 
@@ -364,44 +423,5 @@ int InternalState::legacyGridPercent() const {
 // ========================================
 
 void InternalState::initializeDefaults() {
-    // Initialize step notes
-    for (int step = 0; step < ParamConstants::MAX_STEPS; ++step) {
-        for (int substep = 0; substep < ParamConstants::MAX_SUBSTEPS; ++substep) {
-            tree.setProperty(IDs::stepNote(step, substep), ParamConstants::DEFAULT_NOTE, nullptr);
-        }
-        tree.setProperty(IDs::stepNotesLength(step), 1, nullptr);
-        tree.setProperty(IDs::stepNotesCurrentIndex(step), -1, nullptr);
-    }
-
-    // Initialize step modulations
-    for (int step = 0; step < ParamConstants::MAX_STEPS; ++step) {
-        for (int mod = 0; mod < ParamConstants::NUM_MODULATIONS; ++mod) {
-            tree.setProperty(IDs::stepModType(step, mod), 0, nullptr);
-            tree.setProperty(IDs::stepModCC(step, mod), 1, nullptr);
-            tree.setProperty(IDs::stepModValue(step, mod), 64, nullptr);
-            tree.setProperty(IDs::stepModSelected(step, mod), false, nullptr);
-        }
-    }
-
-    // Initialize sequence metadata
-    tree.setProperty(IDs::SEQ_CURRENT_INDEX, -1, nullptr);
-    tree.setProperty(IDs::SEQ_LAST_PROB_INDEX, -1, nullptr);
-    tree.setProperty(IDs::SEQ_VIEW_WINDOW_START, 0, nullptr);
-
-    // Every step plays every pass; Roll fills every rolled step
-    for (int i = 0; i < ParamConstants::MAX_STEPS; ++i)
-        tree.setProperty(IDs::stepChance(i), 100, nullptr);
-    tree.setProperty(IDs::ROLL_PERCENT, 100, nullptr);
-
-    // Legacy chance grid (all on)
-    for (int i = 0; i < ParamConstants::MAX_STEPS; ++i) {
-        tree.setProperty(IDs::playProbability(i), true, nullptr);
-    }
-    tree.setProperty(IDs::PROB_DIVISION_LEVEL, 0, nullptr);
-
-    // Initialize note colours
-    for (int i = 0; i < 12; ++i) {
-        tree.setProperty(IDs::noteColour(i), defaultNoteColours[i], nullptr);
-    }
+    for (int i = 0; i < kNumSlots; ++i) set(i, slots()[static_cast<size_t>(i)].fallback);
 }
-

@@ -68,6 +68,7 @@
       noteLength: 0.9,
       previewNotes: true,
       followStep: false,
+      restartOnPlay: true,
       presets: [],
       presetName: '',
       learn: { active: false, selected: null, mappings: {} },
@@ -742,6 +743,7 @@
           case 'noteLength': s.noteLength = clamp(value, 0.1, 2); break;
           case 'previewNotes': s.previewNotes = !!value; break;
           case 'followStep': s.followStep = !!value; break;
+          case 'restartOnPlay': s.restartOnPlay = !!value; break;
           case 'latch': s.latch = !!value; break;
           case 'bake':
             if (value && !s.bake) pushUndo(); // turning Bake on commits every note; keep an undo point

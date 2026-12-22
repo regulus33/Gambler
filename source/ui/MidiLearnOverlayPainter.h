@@ -65,7 +65,7 @@ public:
         }
 
         // Display MIDI mapping info (if mapped) in yellow
-        if (const auto* midiId = registry->getMidiForControl(controlId)) {
+        if (const auto midiId = registry->getMidiForControl(controlId)) {
             g.setColour(textColor);
             g.setFont(textSize);
 

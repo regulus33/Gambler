@@ -101,7 +101,7 @@ UiBridge::UiBridge (PluginProcessor& p) : processor (p) {
     processor.getInternalState().addListener (this);
 
     // These fire on the audio thread (or wherever a parameter was changed): only set flags.
-    processor.onSequenceTick = [this] { tickPending = true; dirty = true; };
+    processor.onSequenceTick = [this] { tickPending = true; };
     processor.onNoteOff = [this] { noteOffPending = true; };
     processor.onMidiLearned = [this] { dirty = true; };
     processor.onPlayPauseTriggered = [this] { dirty = true; };
@@ -184,6 +184,19 @@ void UiBridge::flush() {
     for (int i = 0; i < processor.getLocks().count(); ++i)
         recording = recording || processor.getLockEngine().recordingUid (i) != 0;
     if (recording != wasRecording) { wasRecording = recording; dirty = true; }
+
+    // A step on its own is only a `tick`: the full state is a lot to build, send and draw many times a
+    // second. It goes out too when a tick can't tell the whole story: steps were skipped or started
+    // over, or the callback was only asking for a redraw (MIDI-mapped controls do).
+    if (ticked) {
+        const long long count = state.tickCount();
+        if (count != lastTickCount + 1) dirty = true;
+        lastTickCount = count;
+    }
+    if (const int transport = static_cast<int> (processor.getSequencerState()); transport != lastTransport) {
+        lastTransport = transport; // e.g. the host started playing
+        dirty = true;
+    }
 
     if (ticked) {
         const int step = state.getCurrentIndex();
@@ -300,6 +313,7 @@ juce::var UiBridge::buildSnapshot() const {
     root->setProperty ("noteLength", state.getNoteLength());
     root->setProperty ("previewNotes", state.getPreviewNotesOnEdit());
     root->setProperty ("followStep", state.getFollowStep());
+    root->setProperty ("restartOnPlay", state.getRestartOnPlay());
     root->setProperty ("latch", processor.getAPVTS().getRawParameterValue (P::SCALE_LATCH)->load() > 0.5f);
     root->setProperty ("bake", state.getBake());
 
@@ -314,7 +328,7 @@ juce::var UiBridge::buildSnapshot() const {
     auto* mappings = new juce::DynamicObject();
     for (int c = 0; c < static_cast<int> (MidiControlId::COUNT); ++c) {
         const auto control = static_cast<MidiControlId> (c);
-        if (const auto* midi = registry.getMidiForControl (control)) {
+        if (const auto midi = registry.getMidiForControl (control)) {
             const auto uiId = uiIdForControl (control);
             if (uiId.isNotEmpty()) mappings->setProperty (uiId, midi->toString());
         }
@@ -705,6 +719,7 @@ void UiBridge::setParam (const juce::String& id, const juce::var& value) {
     else if (id == "noteLength")   setFloatParam (P::PREF_NOTE_LENGTH, number);
     else if (id == "previewNotes") setFloatParam (P::PREF_PREVIEW_NOTES, flag);
     else if (id == "followStep")   setFloatParam (P::PREF_FOLLOW_STEP, flag);
+    else if (id == "restartOnPlay") setFloatParam (P::PREF_RESTART_ON_PLAY, flag);
     else if (id == "latch")      { setFloatParam (P::SCALE_LATCH, flag); if (! flag) processor.latchTurnedOff(); }
     else if (id == "bake") {
         // Turning Bake on commits every stored note; keep an undo point for that

@@ -197,6 +197,9 @@
   // always rebuilds the nodes (and the layout around them).
   const setHTML = (node, html) => { if (node.__html !== html) { node.__html = html; node.innerHTML = html; } };
   const setClass = (node, cls) => { if (node.className !== cls) node.className = cls; };
+  const setText = (node, text) => { text = String(text); if (node.__text !== text) { node.__text = text; node.textContent = text; } };
+  const setVar = (node, name, value) => { const seen = node.__vars || (node.__vars = {}); if (seen[name] !== value) { seen[name] = value; node.style.setProperty(name, value); } };
+  const setAttr = (node, name, value) => { value = String(value); if (node.getAttribute(name) !== value) node.setAttribute(name, value); };
 
   const shownSub = (st) => clamp(st.cur, 0, st.count - 1);
 
@@ -215,10 +218,10 @@
     document.body.classList.toggle('is-learning', S.learn.active);
 
     // ---- bar
-    $('#tempo-val').textContent = S.clockMode === 0 ? S.bpm : S.clockMode === 1 ? 'HOST' : 'MIDI';
+    setText($('#tempo-val'), S.clockMode === 0 ? S.bpm : S.clockMode === 1 ? 'HOST' : 'MIDI');
     $('#tempo small').hidden = S.clockMode !== 0;
-    $('#subdiv').textContent = SUBDIV_LABELS[S.subdivision];
-    $('#preset-label').textContent = S.presetName || 'Presets';
+    setText($('#subdiv'), SUBDIV_LABELS[S.subdivision]);
+    setText($('#preset-label'), S.presetName || 'Presets');
 
     // ---- keys
     const selStep = S.steps[S.selectedStep];
@@ -226,33 +229,33 @@
     const activePc = playing ? ui.playedPc : selNote >= 0 ? selNote % 12 : -1;
     for (let pc = 0; pc < 12; pc++) {
       const fill = S.scale[pc] ? S.colours[pc] : isBlackKey(pc) ? '#bababa' : '#ffffff';
-      keyPaths[pc].style.fill = pc === activePc ? pressedShade(fill) : fill;
+      setVar(keyPaths[pc], 'fill', pc === activePc ? pressedShade(fill) : fill);
       keyLabels[pc].classList.toggle('is-active', pc === activePc);
     }
     $('#latch').classList.toggle('is-on', S.latch);
     $('#bake').classList.toggle('is-on', S.bake);
     const followNames = ['Chord off', 'Chord span', 'Chord exact'];
-    $('#follow').textContent = followNames[S.rangeFollow || 0];
+    setText($('#follow'), followNames[S.rangeFollow || 0]);
     $('#follow').classList.toggle('is-follow', !!S.rangeFollow);
     $('#bake').classList.toggle('is-ignored', !!S.rangeFollow && S.bake);
 
-    // ---- range
-    drawRanges();
-
-    // ---- the scene slider
-    drawScene();
+    // ---- range and scene slider: the playhead doesn't change them (and drawRanges measures the layout)
+    if (full) {
+      drawRanges();
+      drawScene();
+    }
 
     // ---- roll odds: A's, or B's while capturing B (with B's shown beside A's when it differs)
     const odds = capturingB() && S.probPercentB != null ? S.probPercentB : S.probPercent;
-    $('#prob-val').textContent = capturingB() ? 'B ' + odds + '%'
-      : S.probPercent + '%' + (S.probPercentB != null ? ' \u00b7 B ' + S.probPercentB + '%' : '');
+    setText($('#prob-val'), capturingB() ? 'B ' + odds + '%'
+      : S.probPercent + '%' + (S.probPercentB != null ? ' \u00b7 B ' + S.probPercentB + '%' : ''));
     const slider = $('#prob-slider');
     if (!slider.matches(':active')) slider.value = odds;
 
     // ---- overview grid: only the rows the sequence uses, plus one spare row to drag the length into
     // (frozen while a length drag is in progress, so cells don't move under the finger)
     const rows = ui.gridRows || Math.min(8, Math.max(Math.ceil(S.length / 8) + 1, ui.page + pp));
-    gridEl.style.setProperty('--rows', rows);
+    setVar(gridEl, '--rows', rows);
     cells.forEach((cell, i) => {
       cell.hidden = i >= rows * 8;
       const st = S.steps[i];
@@ -262,13 +265,13 @@
         (ghost ? ' is-ghost' : note < 0 ? ' is-rest' : '') +
         (i === S.selectedStep ? ' is-selected' : '') +
         (!ghost && playing && i === S.currentStep ? ' is-playing' : ''));
-      cell.style.setProperty('--c', !ghost && note >= 0 ? S.colours[note % 12] : '');
+      setVar(cell, '--c', !ghost && note >= 0 ? S.colours[note % 12] : '');
     });
     // the frame is placed on the grid's rows, so it follows them as they grow and shrink
-    pageFrame.style.gridRow = ui.page + 1 + ' / span ' + pp;
+    setVar(pageFrame, 'grid-row', ui.page + 1 + ' / span ' + pp);
 
     // ---- cycle lane
-    $('#lane-step').textContent = 'Step ' + (S.selectedStep + 1);
+    setText($('#lane-step'), 'Step ' + (S.selectedStep + 1));
     slots.forEach((slot, i) => {
       const root = slot.root;
       const isNote = i < selStep.count;
@@ -282,9 +285,9 @@
         (isNote && i === selStep.sel ? ' is-selected' : '') +
         (isNote && selStep.count > 1 ? ' can-remove' : '') +
         (isNote && selStep.count > 1 && i === shownSub(selStep) ? ' is-cur' : ''));
-      root.style.setProperty('--c', note >= 0 ? S.colours[note % 12] : '');
+      setVar(root, '--c', note >= 0 ? S.colours[note % 12] : '');
       setHTML(slot.note, isAdd ? icons.plus : note >= 0 ? noteName(note) : '\u2013');
-      root.setAttribute('aria-label', isAdd ? 'Add a note to this step\u2019s cycle' : 'Cycle note ' + (i + 1));
+      setAttr(root, 'aria-label', isAdd ? 'Add a note to this step\u2019s cycle' : 'Cycle note ' + (i + 1));
     });
 
     pageDots.forEach((dot, i) => {
@@ -292,7 +295,7 @@
       dot.classList.toggle('has-steps', i * pp * 8 < S.length);
       dot.classList.toggle('is-current', i * pp === ui.page);
     });
-    $('#len-val').textContent = len;
+    setText($('#len-val'), len);
 
     // ---- pads
     pads.forEach((pad, i) => {
@@ -311,15 +314,15 @@
         (editing ? ' is-dragging' : '') +
         (!ghost && st.nb ? ' in-b' : '') +
         (!ghost && st.chance < 100 ? ' is-chancy' : ''));
-      pad.root.style.setProperty('--c', note >= 0 ? S.colours[note % 12] : '');
-      pad.index.textContent = abs + 1;
-      pad.note.textContent = ghost ? '' : chancing ? (capturingB() ? 'B ' : '') + editChance(st) + '%' : note >= 0 ? noteName(note) : '\u2013';
+      setVar(pad.root, '--c', note >= 0 ? S.colours[note % 12] : '');
+      setText(pad.index, abs + 1);
+      setText(pad.note, ghost ? '' : chancing ? (capturingB() ? 'B ' : '') + editChance(st) + '%' : note >= 0 ? noteName(note) : '\u2013');
       pad.chance.hidden = ghost;
       // the bar is A's chance; B's, where it differs, is a mark on it
-      pad.chance.style.setProperty('--chance', ghost ? '' : st.chance + '%');
-      pad.chance.style.setProperty('--chance-b', ghost || st.chanceB == null ? '' : st.chanceB + '%');
+      setVar(pad.chance, '--chance', ghost ? '' : st.chance + '%');
+      setVar(pad.chance, '--chance-b', ghost || st.chanceB == null ? '' : st.chanceB + '%');
       pad.chance.classList.toggle('has-b', !ghost && st.chanceB != null);
-      pad.chance.setAttribute('aria-valuenow', ghost ? '' : editChance(st));
+      setAttr(pad.chance, 'aria-valuenow', ghost ? '' : editChance(st));
       setHTML(pad.pips, !ghost && st.count > 1
         ? Array.from({ length: st.count }, (_, k) => '<i' + (k === shownSub(st) ? ' class="is-cur"' : '') + '></i>').join('')
         : '');
@@ -351,8 +354,10 @@
     if (v === 'synth' && full) drawSynth();
     if (v === 'locks' && full) drawLocks();
 
-    drawLearn();
-    if (!$('#sheet').hidden) drawSettings();
+    if (full) {
+      drawLearn();
+      if (!$('#sheet').hidden) drawSettings();
+    }
   }
 
   // ================================================================ synth
@@ -936,7 +941,7 @@
       '<div class="lock-len" role="group" aria-label="Lane length in steps"><button class="dn" aria-label="Shorter">\u2212</button><b></b><button class="up" aria-label="Longer">+</button></div></div>' +
       '<div class="lock-range" role="slider" aria-label="Range for random lines"><i></i><span><b class="lo"></b><b class="hi"></b></span></div>' +
       '</div>' +
-      '<div class="lock-canvas"><canvas></canvas><span class="lock-readout" hidden></span></div>';
+      '<div class="lock-canvas"><canvas></canvas><i class="lock-playhead" hidden></i><i class="lock-dot" hidden></i><span class="lock-readout" hidden></span></div>';
     const lane = () => locksState().lanes.find((l) => l.uid === uid);
     const set = (fields) => send('setLockLane', Object.assign({ uid }, fields));
     $('.lock-edge', root).addEventListener('click', () => { const l = lane(); if (l) set({ on: !l.on }); });
@@ -1046,7 +1051,16 @@
     wrap.addEventListener('pointerup', end);
     wrap.addEventListener('pointercancel', end);
 
-    return { root, canvas, wrap, lane };
+    return { root, canvas, wrap, lane, line: $('.lock-playhead', wrap), dot: $('.lock-dot', wrap), shown: null };
+  }
+
+  const LOCK_PAD = 6; // above and below the line
+  // a lane's value at x steps
+  function lockValueAt(l, cells, x, cps) {
+    const n = l.length * cps;
+    if (l.snap) return cells[(Math.floor(x) * cps) % n];
+    const c = x * cps, i0 = Math.floor(c) % n, f = c - Math.floor(c);
+    return cells[i0] + (cells[(i0 + 1) % n] - cells[i0]) * f;
   }
 
   function drawLockCanvas(uid) {
@@ -1065,17 +1079,13 @@
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
     g.clearRect(0, 0, w, h);
     const L = locksState();
-    const steps = viewSteps(), cps = L.cellsPerStep, n = l.length * cps;
+    const steps = viewSteps(), cps = L.cellsPerStep;
     const col = S.colours[LOCK_PC[l.uid % LOCK_PC.length]];
-    const PAD = 6;
+    const PAD = LOCK_PAD;
     const X = (x) => (x / steps) * w;
     const Y = (v) => PAD + (1 - v) * (h - PAD * 2);
     const cells = lockLocal.get(uid) || decodeCells(l.cells, L.maxSteps * cps);
-    const valueAt = (arr, x) => {
-      if (l.snap) return arr[(Math.floor(x) * cps) % n];
-      const c = x * cps, i0 = Math.floor(c) % n, f = c - Math.floor(c);
-      return arr[i0] + (arr[(i0 + 1) % n] - arr[i0]) * f;
-    };
+    const valueAt = (arr, x) => lockValueAt(l, arr, x, cps);
 
     // step grid; past the lane's end: shaded, with the loop's repeats faint
     for (let i = 0; i < steps; i++) {
@@ -1120,14 +1130,21 @@
       g.setLineDash([3, 4]); g.strokeStyle = col; g.globalAlpha = 0.75; g.lineWidth = 1.5; g.stroke();
       g.setLineDash([]); g.globalAlpha = 1;
     }
-    const head = lockHead(l);
-    if (head != null) {
-      g.strokeStyle = 'rgba(255,245,225,0.85)';
-      g.lineWidth = 1.5;
-      g.beginPath(); g.moveTo(X(head), 0); g.lineTo(X(head), h); g.stroke();
-      g.beginPath(); g.arc(X(head), Y(valueAt(cells, head)), 4, 0, Math.PI * 2);
-      g.fillStyle = '#fff5e1'; g.fill();
-    }
+    view.shown = { l, cells, steps, cps, w, h };
+    moveLockHead(view);
+  }
+
+  // The playhead is two small layers over the canvas, moved every frame: the line itself is only
+  // redrawn when it changes.
+  function moveLockHead(view) {
+    const v = view.shown;
+    const head = v ? lockHead(v.l) : null;
+    if (view.line.hidden !== (head == null)) view.line.hidden = view.dot.hidden = head == null;
+    if (head == null) return;
+    const x = (head / v.steps) * v.w;
+    const y = LOCK_PAD + (1 - lockValueAt(v.l, v.cells, head, v.cps)) * (v.h - LOCK_PAD * 2);
+    view.line.style.transform = 'translateX(' + x.toFixed(1) + 'px)';
+    view.dot.style.transform = 'translate(' + x.toFixed(1) + 'px,' + y.toFixed(1) + 'px)';
   }
 
   function drawLocks() {
@@ -1188,7 +1205,7 @@
     lockAnimating = true;
     (function frame() {
       if (!wanted()) { lockAnimating = false; return; }
-      lockViews.forEach((_, uid) => drawLockCanvas(uid));
+      lockViews.forEach(moveLockHead);
       requestAnimationFrame(frame);
     })();
   }
@@ -1364,6 +1381,8 @@
     $('#set-notelen-val').textContent = Math.round(S.noteLength * 100) + '%';
     $('#set-preview').checked = S.previewNotes;
     $('#set-follow').checked = S.followStep;
+    $('#set-restart').checked = S.restartOnPlay;
+    $('#set-restart').parentNode.hidden = S.clockMode !== 1;
     colourInputs.forEach((input, pc) => setIfIdle(input, S.colours[pc].toLowerCase()));
   }
 
@@ -2330,6 +2349,7 @@
   $('#set-notelen').addEventListener('input', (e) => send('setParam', { id: 'noteLength', value: +e.target.value / 100 }));
   $('#set-preview').addEventListener('change', (e) => send('setParam', { id: 'previewNotes', value: e.target.checked }));
   $('#set-follow').addEventListener('change', (e) => send('setParam', { id: 'followStep', value: e.target.checked }));
+  $('#set-restart').addEventListener('change', (e) => send('setParam', { id: 'restartOnPlay', value: e.target.checked }));
   $('#set-colours-reset').addEventListener('click', () => send('resetColours'));
 
   // ================================================================ MIDI learn

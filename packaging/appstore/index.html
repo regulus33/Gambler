@@ -228,12 +228,12 @@ const FIELDS = [
   { id: 'subtitle', label: 'Subtitle', limit: 30, hint: 'Shown under the name everywhere. Words here are indexed for search.',
     value: 'Probability MIDI sequencer' },
   { id: 'promo', label: 'Promotional text', limit: 170, hint: 'Above the description. Can be changed any time without a new review.',
-    value: 'Free and open source. Let chance write your next riff with a probability-driven MIDI sequencer that always stays in key. Play it standalone or as an AUv3 plugin.' },
+    value: 'Free and open source. Let chance write your next riff with a probability sequencer that always stays in key, now with a built-in synth. Standalone or as an AUv3 plugin.' },
   { id: 'description', label: 'Description', limit: 4000, rows: 18, hint: 'Plain text, no formatting. The first three lines show before “more”.',
     value:
 `Gambler is a step sequencer that rolls the dice for you. Set the odds, pick a scale, and let it improvise MIDI patterns that surprise you but always stay musical.
 
-Gambler doesn’t make sound on its own: it plays your synths. Load it as an AUv3 MIDI plugin in your favourite host, or run it standalone and send MIDI to other apps and hardware.
+Run it standalone and play its built-in synth, or send MIDI to other apps and hardware. Or load it as an AUv3 MIDI plugin in your favourite host and let it play your synths.
 
 HOW IT WORKS
 • Up to 64 steps, each holding up to 8 notes that cycle every time the step comes round
@@ -241,8 +241,20 @@ HOW IT WORKS
 • Roll swaps in fresh random notes from your range, with odds you set, whenever you want a new idea
 • Scale lock keeps everything in key: choose any of the 12 notes and a note range
 • Play a chord into it to set the notes on the fly, with or without Latch
-• Melody view to see and edit the whole line at once
+• Melody view to see and edit the whole line at once, with a zoom for sliding notes
 • Shuffle, nudge, duplicate and undo
+
+BUILT-IN SYNTH (STANDALONE APP)
+• Two oscillators with 24 models, from virtual analog and FM to strings, speech and drums
+• A driven ladder filter, filter and amp envelopes, mono, legato or overlapping notes
+• Tempo-synced delay, a stereo widener and two huge reverbs
+• Three LFOs and an eight-row mod matrix
+• Synth patches, saved separately from your patterns
+
+MAKE IT MOVE
+• Lock lanes: draw lines that move synth settings or MIDI CCs as the sequence plays, each with its own length so they drift against the melody. Hold Roll to record new lines into them
+• A/B scenes: capture a second version of your notes and sound, then morph between them with one slider
+• Chaos: one tap for a random synth sound, mod matrix and lanes, with an undo
 
 MADE FOR PLAYING LIVE
 • Internal clock, host sync, or external MIDI clock
@@ -259,13 +271,20 @@ Gambler is actively developed and every report helps. Tap ⋯ → Report a bug i
     value: 'generative,random,auv3,step,melody,scale,arpeggiator,dice,pattern,chord,quantize,riff,improvise' },
   { id: 'whatsnew', label: 'What’s New (version notes)', limit: 4000, rows: 3, hint: 'Not shown for the very first version, but fill it in from 1.0.1 onwards.',
     value:
-`Every step now has its own chance. Slide the bar along the bottom of a step to set how often it plays, from always to never; it's rolled every time the step comes round. This replaces the chance grid, and the Roll slider now sets how many rolled steps get a note rather than a rest. Your saved presets play just as before.
+`Gambler can make its own sound now. The standalone app has a built-in synth: tap Synth in the top bar and switch it on.
+
+• Two oscillators with 24 models, a driven ladder filter, filter and amp envelopes
+• Tempo-synced delay, a stereo widener and two huge reverbs
+• Three LFOs and an eight-row mod matrix
+• Synth patches, saved separately from your patterns
 
 Also new:
-• The step overview shows only the rows you use, so it's bigger and easier to tap
-• A cleaner layout on iPad mini, in both orientations
-• Held scale keys look pressed, and the playing note in a step's cycle stands out
-• Latch, Bake and Chord buttons match the rest of the app
+• Locks: draw lanes that move synth settings or MIDI CCs as the sequence plays, each with its own length. Hold Roll to record new lines into them. MIDI CC lanes work in the plugin too
+• A/B scenes: capture a second version of your notes and sound, then morph between them with the slider in the top bar (MIDI-learnable)
+• Zoom in the Melody view shows one page of steps, so notes are easier to slide
+• Chaos in the ⋯ menu: a random synth sound, mod matrix and lanes in one tap, with an undo
+• No more magnifier bubble when you double-tap and hold
+• Smoother scrolling and lighter redraws while playing
 
 Found a bug or have an idea? Tap ⋯ → Report a bug.` },
   { id: 'seller', label: 'Seller / developer name', limit: 0, hint: 'Comes from your Apple Developer account (individual), so it shows as your name.',
@@ -281,14 +300,16 @@ const REVIEW = [
   { id: 'reviewnotes', label: 'Notes for App Review', limit: 4000, rows: 12,
     hint: 'The most common rejection for MIDI-only apps is “the app doesn’t do anything” because the reviewer hears nothing. Explain it, and link a short demo video.',
     value:
-`Gambler is a MIDI sequencer. It generates MIDI notes, not audio, so on its own it is silent. That is by design, just like other MIDI effect apps.
+`Gambler is a MIDI sequencer with a built-in synth in the standalone app.
 
-How to test:
+To hear it in the standalone app: tap Synth in the top bar, tap the Synth power button at the top left of that page to turn the synth on (it starts off, so Gambler can drive other apps and hardware without doubling up), then press play.
+
+As a plugin:
 1. Install any AUv3 host that supports MIDI processor plugins (for example Drambo, AUM or Loopy Pro) and a synth.
 2. Add Gambler as a MIDI plugin and route it to the synth.
 3. Press play in Gambler. Each step plays a note; the bar along the bottom of a step sets how often it plays. Tap the scale keys to change which notes it may play.
 
-The standalone app sends MIDI to connected MIDI devices and apps.
+The plugin generates MIDI notes, not audio, so on its own it is silent, just like other MIDI effect plugins. The standalone app also sends MIDI to connected MIDI devices and apps.
 
 Demo video (Gambler driving a synth inside Drambo): https://youtu.be/lDa8vCm5IKo
 
@@ -383,7 +404,7 @@ document.getElementById('more').onclick = e => {
 };
 
 // ---- screenshots ----
-const SHOTS = ['Every step rolls the dice', 'See the whole line', 'Always in key', 'Set the odds', 'Up to 8 notes per step', 'Play it anywhere'];
+const SHOTS = ['Every step rolls the dice', 'A synth built in', 'See the whole line', 'Lock anything', 'Make it move', 'Always in key', 'Set the odds', 'Up to 8 notes per step', 'Play it anywhere'];
 const bust = '?v=' + Date.now();
 document.getElementById('shots').innerHTML = SHOTS.map((t, i) => `<img src="screenshots/ipad-${i + 1}.png${bust}" alt="${t}">`).join('');
 document.getElementById('gallery').innerHTML = SHOTS.map((t, i) => `<figure>

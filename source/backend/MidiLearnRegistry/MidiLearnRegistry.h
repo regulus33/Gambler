@@ -4,6 +4,8 @@
 #include "MidiMessageIdentifier.h"
 #include "../MidiMapping/MidiMapping.h"
 #include <juce_gui_basics/juce_gui_basics.h>
+#include <atomic>
+#include <optional>
 #include <unordered_map>
 
 /**
@@ -18,7 +20,9 @@
  *
  * Thread Safety:
  * - Called from both audio thread (MIDI input) and message thread (UI)
- * - Uses callbacks and flags for cross-thread communication
+ * - The mappings are behind a lock held only for a lookup or a small change (a preset load builds
+ *   the new ones first and swaps them in), and the learn state is atomic
+ * - The control bounds (registerControl and friends) are for the message thread only
  */
 class MidiLearnRegistry {
 public:
@@ -79,20 +83,22 @@ public:
 
     bool learnMidiMessage(MidiMessageType type, int channel, int number) {
         if (!isInLearnMode) return false;
-        if (currentLearningControlId == MidiControlId::COUNT) return false;
+        const auto controlId = currentLearningControlId.exchange(MidiControlId::COUNT);
+        if (controlId == MidiControlId::COUNT) return false;
 
         MidiMessageIdentifier identifier;
         identifier.type = type;
         identifier.channel = channel;
         identifier.number = number;
 
-        userMappings[identifier] = currentLearningControlId;
-        controlToMidi[currentLearningControlId] = identifier;
+        {
+            const juce::ScopedLock sl(mappingLock);
+            userMappings[identifier] = controlId;
+            controlToMidi[controlId] = identifier;
+        }
 
         DBG("Learned mapping: " << identifier.toString() << " → " <<
-            getMidiControlName(currentLearningControlId));
-
-        currentLearningControlId = MidiControlId::COUNT;
+            getMidiControlName(controlId));
         return true;
     }
 
@@ -102,20 +108,23 @@ public:
         identifier.channel = channel;
         identifier.number = number;
 
+        const juce::ScopedLock sl(mappingLock);
         auto it = userMappings.find(identifier);
         if (it != userMappings.end())
             return it->second;
         return MidiControlId::COUNT;
     }
 
-    const MidiMessageIdentifier* getMidiForControl(MidiControlId controlId) const {
+    std::optional<MidiMessageIdentifier> getMidiForControl(MidiControlId controlId) const {
+        const juce::ScopedLock sl(mappingLock);
         auto it = controlToMidi.find(controlId);
         if (it != controlToMidi.end())
-            return &it->second;
-        return nullptr;
+            return it->second;
+        return std::nullopt;
     }
 
     void clearMapping(MidiControlId controlId) {
+        const juce::ScopedLock sl(mappingLock);
         auto it = controlToMidi.find(controlId);
         if (it != controlToMidi.end()) {
             userMappings.erase(it->second);
@@ -125,6 +134,7 @@ public:
     }
 
     void clearAllMappings() {
+        const juce::ScopedLock sl(mappingLock);
         userMappings.clear();
         controlToMidi.clear();
         DBG("Cleared all user MIDI mappings");
@@ -135,7 +145,11 @@ public:
     std::unique_ptr<juce::XmlElement> toXml() const {
         auto xml = std::make_unique<juce::XmlElement>("MidiLearnMappings");
 
-        for (const auto& [identifier, controlId] : userMappings) {
+        const auto mappings = [this] {
+            const juce::ScopedLock sl(mappingLock);
+            return userMappings;
+        }();
+        for (const auto& [identifier, controlId] : mappings) {
             auto mappingXml = xml->createNewChildElement("Mapping");
             mappingXml->setAttribute("type", identifier.type == MidiMessageType::CC ? "CC" : "NOTE");
             mappingXml->setAttribute("channel", identifier.channel);
@@ -147,7 +161,8 @@ public:
     }
 
     void fromXml(const juce::XmlElement& xml) {
-        clearAllMappings();
+        decltype(userMappings) loaded;
+        decltype(controlToMidi) loadedByControl;
 
         for (auto* mappingXml : xml.getChildIterator()) {
             if (mappingXml->hasTagName("Mapping")) {
@@ -159,19 +174,24 @@ public:
 
                 auto controlId = static_cast<MidiControlId>(mappingXml->getIntAttribute("controlId"));
 
-                userMappings[identifier] = controlId;
-                controlToMidi[controlId] = identifier;
+                loaded[identifier] = controlId;
+                loadedByControl[controlId] = identifier;
             }
         }
 
-        DBG("Loaded " << userMappings.size() << " user MIDI mappings from XML");
+        DBG("Loaded " << loaded.size() << " user MIDI mappings from XML");
+
+        const juce::ScopedLock sl(mappingLock);
+        userMappings.swap(loaded);
+        controlToMidi.swap(loadedByControl);
     }
 
 private:
-    bool isInLearnMode = false;
-    MidiControlId currentLearningControlId = MidiControlId::COUNT;
+    std::atomic<bool> isInLearnMode { false };
+    std::atomic<MidiControlId> currentLearningControlId { MidiControlId::COUNT };
 
     std::unordered_map<MidiControlId, MappableControlInfo> controls;
+    juce::CriticalSection mappingLock; // the two maps below
     std::unordered_map<MidiMessageIdentifier, MidiControlId, MidiMessageIdentifierHash> userMappings;
     std::unordered_map<MidiControlId, MidiMessageIdentifier> controlToMidi;
 };

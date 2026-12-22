@@ -35,7 +35,7 @@ The code is organized into a few clear layers. Know them before you change anyth
 │  Application / Controller Layer         │
 │  PluginProcessor                        │
 │    - APVTS (DAW-visible parameters)     │
-│    - InternalState (ValueTree)          │
+│    - InternalState (atomics)            │
 │    - SequenceState (domain facade)      │
 │    - Clock / DawSync / NoteOffScheduler │
 │    - PresetManager / MidiLearnRegistry  │
@@ -142,13 +142,13 @@ The audio thread must not touch the UI directly. It uses `std::function` callbac
 
 | Callback | Fired when | What UiBridge does |
 |----------|------------|------------|
-| `onSequenceTick` | Sequencer advanced | sends a `tick` event and marks state dirty |
+| `onSequenceTick` | Sequencer advanced | sends a `tick` event. The full state goes out too only if the UI missed steps: pushing and drawing it every step is what made the GUI expensive |
 | `onNoteOff` | Scheduled note-off emitted | sends `noteOff` (clears the key highlight) |
 | `onMidiLearned` | A new MIDI mapping was learned | marks state dirty |
 | `onPresetCycleUp/Down` | MIDI preset-cycle triggered | cycles presets on the message thread |
 | `onPlayPauseTriggered` / `onStopTriggered` | Transport triggered by MIDI | marks state dirty |
 
-Always make local copies of these callbacks before calling them (the processor does this everywhere) to avoid races with the editor detaching them.
+They are `SharedCallback`s: setting, clearing and calling one is safe from any thread.
 
 ### 3.4 UI → Audio preview MIDI
 
@@ -159,11 +159,11 @@ When the user clicks a step or moves a note slider, the UI wants to hear the not
 Full state is saved/loaded as XML with a root `<GamblerState>` element containing:
 
 1. APVTS copy
-2. InternalState ValueTree
+2. InternalState
 3. Clock settings
 4. MIDI Learn mappings
 
-This same XML format is used for both DAW plugin state (`getStateInformation` / `setStateInformation`) and user presets (`PresetManager`).
+This same XML format is used for both DAW plugin state (`getStateInformation` / `setStateInformation`) and user presets (`PresetManager`). Loading a preset keeps the current clock mode and restart setting.
 
 ---
 
@@ -231,10 +231,13 @@ The dice (`Sequence::rolls`) are a small `minstd_rand` owned by `Sequence` and o
 
 `DawSync` is the subtle part. It:
 
-- Detects playhead jumps (loop boundaries, manual seeks).
-- Emits one pulse at offset `0` on a **backwards** jump so loop iterations don't drift by one step.
-- Re-anchors on forward jumps without emitting catch-up pulses.
-- Falls back to a generous threshold if the host doesn't report BPM.
+- Takes the host's PPQ as where the block being rendered **starts**, and emits every pulse inside the block at its exact sample, including one right at the start (so the downbeat sounds when you press play).
+- Judges whether playback is continuous against where the previous block **ended**. Hosts cut buffers into blocks of any size, so never compare one block's length with a position change that covers another block.
+- After a jump (loop, seek, pressing play) carries on from the new position, without catching up on what was skipped.
+- Plays a loop that wraps inside a block up to its end and on from its start, when the host reports its loop points.
+- Measures the tempo from the PPQ if the host doesn't report BPM.
+
+It follows the host's *clock*, not its position: whatever bar the host starts from, the sequence starts at step 1, or carries on from the step it stopped on with *Restart from step 1 when the host plays* off (`PREF_RESTART_ON_PLAY`, handled in `detectDawTransport`). Loops and seeks while playing never restart it.
 
 ### 4.5 Note-off scheduling
 
@@ -277,7 +280,7 @@ The synth's settings are APVTS parameters, so they're in the saved session and i
 `source/synth/` is a small subtractive synth that plays exactly what Gambler sends out, so the standalone makes sound without another instrument.
 
 - **Voice** (`SynthVoice`): two complex oscillators (`PlaitsOscillator`, wrapping the Plaits DSP code in `third_party/mutable`), a driven 24 dB zero-delay-feedback ladder low-pass (`LadderFilter`) whose cutoff the filter envelope moves every sample, and an amp envelope. Both envelopes are `AnalogEnvelope`: RC-style curves (attack overshoots its target, decay and release fall exponentially, times are to 99% of the way). JUCE's `ADSR` and `dsp::LadderFilter` aren't used: the ADSR recomputes its release rate from the sustain level whenever its settings are set (so with sustain at 0 a note stops dead), and the ladder glides every cutoff change over a fixed 50 ms, which blunts fast envelopes.
-- **Engine** (`SynthEngine`): voice modes mono (default), legato and overlap (4 voices); a late note-off for an older note never cuts the current one. Everything runs at 48 kHz, Plaits' native rate, in 12-sample blocks. The output is resampled to the device rate (`WindowedSincInterpolator`), or copied straight through at 48 kHz. Events land on the 12-sample block that renders them.
+- **Engine** (`SynthEngine`): voice modes mono (default), legato and overlap (4 voices); a late note-off for an older note never cuts the current one. Everything runs at 48 kHz, Plaits' native rate, in 12-sample blocks. The effects stop running after 8 seconds in which nothing, echoes and reverb included, was above -120 dB (`SynthFx::isAsleep`). The output is resampled to the device rate (`WindowedSincInterpolator`), or copied straight through at 48 kHz. Events land on the 12-sample block that renders them.
 - **Effects** (`fx/SynthFx`): delay -> widener -> reverb, in the 48 kHz domain before the resampler; they take the voices' mono sum and make it stereo. `TempoDelay` syncs to Gambler's tempo (the host's in DAW sync, else the clock's BPM, passed in as `SynthSettings::bpm`), darkens each repeat through its Tone low-pass and has a ping-pong style. `Widener` delays one side by up to 200 ms. The reverb section is a low cut and pre-delay in front of one of two reverb types: Drift is CloudSeedCore (`third_party/cloudseed`, buffers resized for 48 kHz, about 18 MB), Abyss is a port of Airwindows Galactic (`fx/GalacticReverb`, about 1 MB). Changing Size glides each delay line to its new length (two 0.25 s smoothing stages, so the tail bends in pitch for a moment instead of clicking; the test "Turning reverb Size while it rings glides without clicks" guards it). Both use the same size/decay/tone/modulation controls and their levels are matched (`SynthFx::kCloudGain`/`kGalacticGain`, measured by the hidden `[.synth-reverb-level]` test). Only the selected type runs; switching clears the one switched to. Every effect's mix keeps the dry signal at full level up to 50%, so 100% is the effect alone. Switching the synth off clears every tail.
 - **Oscillator setup**: the Plaits trigger is patched (note-ons excite the plucked, struck and spoken models; legato doesn't retrigger), and its low-pass gate is held fully open so our envelopes shape the sound. Its internal decay envelope only reaches pitch, timbre and morph through modulation amounts we keep at zero. Plaits tunes against its hardware clock (47872.34 Hz), so `PlaitsOscillator` corrects the pitch for a true 48 kHz.
 - **Parameters** (`SynthParams.h`): APVTS parameters that only the standalone's layout includes. `SynthParams::Reader` keeps the raw atomics and copies them into a plain `SynthSettings` once per block. The UI gets the list from `SynthParams::uiLayout()` through the bridge (`state.synth`, actions `setSynthParam` and the `*SynthPatch` ones).
@@ -353,13 +356,19 @@ The iOS build is iPad-only for now (`TARGETED_DEVICE_FAMILY "2"`). See the READM
 
 These are the things most likely to bite you.
 
-### 7.1 InternalState is touched from the audio thread
+### 7.1 InternalState is shared by the audio and message threads
 
-`InternalState` is a JUCE `ValueTree`. It is **not** designed as a real-time data structure. Reads and writes from `processBlock` allocate and lock. In practice the tree is small and operations are fast, but this is a known risk. If you add large per-step data or perform expensive mutations inside `Sequence::tick()`, you will eventually glitch.
+Automation, MIDI and playback change steps on the audio thread while the UI edits them and presets load. So every value in `InternalState` is an atomic int (`InternalState::Slot`), and getting or setting one takes no lock and allocates nothing (setting one also calls the listeners, behind a lock that is only contended while an editor opens or closes). To add per-step data, add a slot and name it in `InternalState::slots()`; saving, loading and defaults follow from that.
+
+- Each value is safe on its own, but an edit of many is not one step: a nudge that meets a preset load can leave some of the old steps in the new preset.
+- The `lock_` properties (section 4) and `getState`/`setState` are for the message thread only.
+- `MidiLearnRegistry`'s mappings are behind a lock, and the processor's callbacks are `SharedCallback`s.
+
+`tests/ThreadSafetyTests.cpp` runs both threads against each other. Run it under ThreadSanitizer after changing any of this; the command is at the top of the file.
 
 ### 7.2 There is no command queue anymore
 
-Older docs mention a `ProcessorCommandQueue` pattern. That has been removed. The UI now writes directly into APVTS and InternalState. APVTS parameter access is atomic, but InternalState is not. Keep mutations small and avoid iterating the whole sequence in the audio callback.
+Older docs mention a `ProcessorCommandQueue` pattern. That has been removed. The UI now writes directly into APVTS and InternalState. Single values in both are atomic (7.1). Keep mutations small and avoid iterating the whole sequence in the audio callback.
 
 ### 7.3 Random-mode note writes cross the audio→message boundary
 
@@ -375,7 +384,7 @@ Only one scheduled note-off exists at a time. A new step trigger sends an immedi
 
 ### 7.6 DAW sync jump detection is heuristic
 
-`DawSync` uses BPM-reported expected deltas and fallback thresholds. Hosts that lie about BPM, report jittery PPQ, or don't report BPM at all can cause missed or extra ticks. The backwards-jump-at-loop-boundary fix is essential; don't remove it without testing looped playback in multiple DAWs.
+`DawSync` treats a block that starts within 0.02 quarter notes of the last one's end as continuous playback, and anything else as a jump. Hosts that lie about BPM or report very jittery PPQ can still cause missed or extra ticks. After changing it, run the built VST3 or AU through `../PluginTestHost` (a separate small project next to this repo), which plays it split blocks, loops, seeks and tempo ramps and checks every note's timing.
 
 ### 7.7 Clock mode param and `Clock` object must agree
 
@@ -423,6 +432,10 @@ cmake --build build --target Gambler2_Standalone
 # Run tests
 cmake --build build --target Tests
 ./build/Tests
+
+# CPU use of the engine ([cpu]) and the GUI ([gui], opens a window); see benchmarks/CpuUse.mm
+cmake -B build-release -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build build-release --target Benchmarks && ./build-release/Benchmarks "[cpu]"
 
 # iPad (see the README for signing)
 ./build-ios.sh -s
