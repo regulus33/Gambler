@@ -6,7 +6,8 @@
 // some web views misread non-ASCII bytes in resources the plugin serves.
 (function () {
   'use strict';
-  const { bridge, icons, keys: keyGeom } = window.Gambler;
+  const { bridge, icons, keys: keyGeom, platform } = window.Gambler;
+  const feel = platform.feel; // how gestures behave on this kind of device
   const send = bridge.send;
 
   const $ = (sel, root) => (root || document).querySelector(sel);
@@ -405,6 +406,9 @@
   ui.synthTab = 'osc';
   try { if (SYNTH_TABS[localStorage.getItem('gambler.synthTab')]) ui.synthTab = localStorage.getItem('gambler.synthTab'); } catch (e) { /* storage unavailable */ }
 
+  // Continuous and stepped controls, for js/desktop.js to scroll:
+  // node -> { get(), set(value) } in 0..1, or { step(n) } where there are only steps.
+  const turnables = new WeakMap();
   const synthCtl = {};   // id -> { update(param), root? }
   let synthById = {};    // the latest synth params by id
   let synthBuilt = false;
@@ -464,7 +468,7 @@
     svg.addEventListener('pointerdown', (e) => {
       e.preventDefault();
       const now = Date.now();
-      if (now - lastTap < 300) { // double tap: out of scene B while capturing it, else the default
+      if (now - lastTap < feel.doubleTapMs) { // double tap: out of scene B while capturing it, else the default
         lastTap = 0;
         if (capturingB()) { if (last.b != null) send('clearSynthSceneValue', { id: p.id }); }
         else if (last.def != null) { set(last.def); local = null; }
@@ -472,14 +476,17 @@
       }
       lastTap = now;
       svg.setPointerCapture(e.pointerId);
-      drag = { y: e.clientY, x: e.clientX, norm: last.norm };
+      drag = { y: e.clientY, x: e.clientX, norm: last.norm, down: { x: e.clientX, y: e.clientY }, fine: e.shiftKey || e.altKey };
       root.classList.add('is-active');
     });
     svg.addEventListener('pointermove', (e) => {
       if (!drag) return;
       // up or right turns it up; 200 px is the full sweep (Shift or Alt: five times finer)
+      if (Math.hypot(e.clientX - drag.down.x, e.clientY - drag.down.y) > feel.tapSlop) lastTap = 0; // a drag, not a tap
+      const fine = e.shiftKey || e.altKey;
+      if (fine !== drag.fine) Object.assign(drag, { fine, x: e.clientX, y: e.clientY, norm: local != null ? local : drag.norm }); // carry on from here
       const px = (drag.y - e.clientY) + (e.clientX - drag.x) * 0.5;
-      set(drag.norm + px / ((e.shiftKey || e.altKey) ? 1000 : 200));
+      set(drag.norm + px / (fine ? 1000 : 200));
     });
     const end = () => { drag = null; local = null; root.classList.remove('is-active'); };
     svg.addEventListener('pointerup', end);
@@ -488,6 +495,7 @@
       const step = { ArrowUp: 0.01, ArrowRight: 0.01, ArrowDown: -0.01, ArrowLeft: -0.01 }[e.key];
       if (step) { e.preventDefault(); set(last.norm + step * (e.shiftKey ? 0.1 : 1)); local = null; }
     });
+    turnables.set(svg, { get: () => last.norm, set: (norm) => { set(norm); local = null; } });
     // where the slider has it now: a dot on the scene arc, between A's value and B's
     function marker() {
       const a = aNorm(), b = bNorm();
@@ -513,12 +521,15 @@
     $('.ctl-label', root).textContent = SYNTH_LABELS[p.id] || p.label;
     let last = p;
     $$('button', root).forEach((b) => b.setAttribute('aria-label', (b.dataset.d < 0 ? 'Lower ' : 'Raise ') + p.group + ' ' + p.label));
+    const step = (n) => {
+      const count = last.choices ? last.choices.length : null;
+      const value = count ? clamp(last.value + n, 0, count - 1) : last.value + n;
+      send('setSynthParam', { id: p.id, value });
+    };
+    turnables.set(root, { step });
     root.addEventListener('click', (e) => {
       const b = e.target.closest('button');
-      if (!b) return;
-      const count = last.choices ? last.choices.length : null;
-      const value = count ? clamp(last.value + +b.dataset.d, 0, count - 1) : last.value + +b.dataset.d;
-      send('setSynthParam', { id: p.id, value });
+      if (b) step(+b.dataset.d);
     });
     return { root, update: (q) => { last = q; $('.ctl-value', root).textContent = q.text; } };
   }
@@ -611,14 +622,17 @@
     track.addEventListener('pointerdown', (e) => {
       e.preventDefault();
       const now = Date.now();
-      if (now - lastTap < 300 && last.def != null) { lastTap = 0; set(last.def); local = null; return; }
+      if (now - lastTap < feel.doubleTapMs && last.def != null) { lastTap = 0; set(last.def); local = null; return; }
       lastTap = now;
       track.setPointerCapture(e.pointerId);
-      drag = { x: e.clientX, norm: last.norm, w: track.clientWidth || 100 };
+      drag = { x: e.clientX, norm: last.norm, w: track.clientWidth || 100, down: e.clientX, fine: e.shiftKey || e.altKey };
     });
     track.addEventListener('pointermove', (e) => {
       if (!drag) return;
-      set(drag.norm + (e.clientX - drag.x) / drag.w / ((e.shiftKey || e.altKey) ? 5 : 1));
+      if (Math.abs(e.clientX - drag.down) > feel.tapSlop) lastTap = 0; // a drag, not a tap
+      const fine = e.shiftKey || e.altKey;
+      if (fine !== drag.fine) Object.assign(drag, { fine, x: e.clientX, norm: local != null ? local : drag.norm }); // carry on from here
+      set(drag.norm + (e.clientX - drag.x) / drag.w / (fine ? 5 : 1));
     });
     const end = () => { drag = null; local = null; };
     track.addEventListener('pointerup', end);
@@ -627,6 +641,7 @@
       const step = { ArrowRight: 0.01, ArrowUp: 0.01, ArrowLeft: -0.01, ArrowDown: -0.01 }[e.key];
       if (step) { e.preventDefault(); set(last.norm + step); local = null; }
     });
+    turnables.set(track, { get: () => last.norm, set: (norm) => { set(norm); local = null; } });
     return { update: (q) => { last = q; if (local == null) show(q.norm, q.text); else text.textContent = q.text; } };
   }
 
@@ -865,6 +880,7 @@
   (() => {
     const track = $('#scene-track');
     let dragging = false;
+    turnables.set(track, { get: scenePos, set: (pos) => { setScene(pos); sceneLocal = null; } });
     const at = (e) => { const r = track.getBoundingClientRect(); return (e.clientX - r.left) / Math.max(1, r.width); };
     track.addEventListener('pointerdown', (e) => { e.preventDefault(); dragging = true; track.setPointerCapture(e.pointerId); setScene(at(e)); });
     track.addEventListener('pointermove', (e) => { if (dragging) setScene(at(e)); });
@@ -950,8 +966,10 @@
     $('.lock-remove', root).addEventListener('click', () => send('removeLockLane', { uid }));
     $('.lock-link', root).addEventListener('click', () => { const l = lane(); if (l) set({ linked: !l.linked }); });
     $('.lock-snap', root).addEventListener('click', () => { const l = lane(); if (l) set({ snap: !l.snap }); });
-    $('.lock-len .dn', root).addEventListener('click', () => { const l = lane(); if (l) set({ length: Math.max(1, l.length - 1) }); });
-    $('.lock-len .up', root).addEventListener('click', () => { const l = lane(); if (l) set({ length: Math.min(locksState().maxSteps, l.length + 1) }); });
+    const stepLength = (n) => { const l = lane(); if (l) set({ length: clamp(l.length + n, 1, locksState().maxSteps) }); };
+    $('.lock-len .dn', root).addEventListener('click', () => stepLength(-1));
+    $('.lock-len .up', root).addEventListener('click', () => stepLength(1));
+    turnables.set($('.lock-len', root), { step: stepLength });
 
     // range: one strip; drag whichever end is nearer
     (() => {
@@ -1362,7 +1380,7 @@
       node.classList.toggle('is-learn-selected', S.learn.active && id === selected);
     });
     const canClear = !!(ui.learnFocus && S.learn.mappings[ui.learnFocus]);
-    $('#learn-text').textContent = selected ? 'Move a knob or play a key\u2026' : 'Tap a control to map it';
+    $('#learn-text').textContent = selected ? 'Move a knob or play a key\u2026' : feel.tap + ' a control to map it';
     $('#learn-text').hidden = canClear && !selected;
     $('#learn-clear').hidden = !canClear || !!selected;
   }
@@ -1387,6 +1405,8 @@
   }
 
   // ================================================================ gestures
+  // Has the pointer moved far enough from where it went down to count as a drag?
+  const travelled = (from, e) => Math.hypot(e.clientX - from.x, e.clientY - from.y) >= feel.dragSlop;
 
   // Vertical drag = change pitch, tap = select, optional horizontal swipe.
   function pitchGesture(node, opts) {
@@ -1458,6 +1478,7 @@
       onSwipe: (dir) => { ui.page += dir * (padsPerPage() / 8); render(); },
     });
 
+    if (feel.wheel !== 'basic') return;
     let wheelAcc = 0;
     pad.root.addEventListener('wheel', (e) => {
       const step = absOf();
@@ -1540,11 +1561,11 @@
       const start = cellAt(e);
       if (start < 0) return;
       gridEl.setPointerCapture(e.pointerId);
-      g = { start, dragged: false };
+      g = { start, dragged: false, x: e.clientX, y: e.clientY };
       ui.gridRows = +gridEl.style.getPropertyValue('--rows'); // hold the row count until the finger lifts
     });
     gridEl.addEventListener('pointermove', (e) => {
-      if (!g) return;
+      if (!g || (!g.dragged && !travelled(g, e))) return;
       const at = cellAt(e);
       if (at < 0 || (!g.dragged && at === g.start)) return;
       g.dragged = true;
@@ -1577,6 +1598,7 @@
   (function () {
     const wrap = $('.keys-wrap');
     const held = new Map(); // pointerId -> pitch class
+    const downAt = new Map(); // pointerId -> where it went down, until it starts to drag
     const pcAt = (e) => {
       const hit = document.elementFromPoint(e.clientX, e.clientY);
       return hit && hit.dataset && hit.dataset.pc != null ? +hit.dataset.pc : -1;
@@ -1594,10 +1616,14 @@
       const pc = pcAt(e);
       if (pc < 0) return;
       wrap.setPointerCapture(e.pointerId);
+      downAt.set(e.pointerId, { x: e.clientX, y: e.clientY });
       press(e.pointerId, pc);
     });
     wrap.addEventListener('pointermove', (e) => {
       if (!held.has(e.pointerId)) return;
+      const from = downAt.get(e.pointerId);
+      if (from && !travelled(from, e)) return;
+      downAt.delete(e.pointerId);
       const pc = pcAt(e);
       if (pc < 0 || pc === held.get(e.pointerId)) return;
       release(e.pointerId);
@@ -1611,6 +1637,7 @@
   //   drag a range to move it, drag near its edge to resize that edge,
   //   tap or drag on empty keys to jump the selected range there (keeping its width),
   //   pinch with two fingers to widen or narrow the selected range around its middle.
+  let rangeHit; // (clientX) -> { mode, index }, shared with js/desktop.js
   (function () {
     const range = $('#range');
     const track = $('#range-track');
@@ -1619,7 +1646,26 @@
     const rect = () => track.getBoundingClientRect();
     const noteAtX = (x) => { const r = rect(); return ((x - r.left) / r.width) * 128; }; // fractional
     const xOfNote = (n) => { const r = rect(); return r.left + (n / 128) * r.width; };
-    const edgeGrab = () => Math.max(16, rect().width / 128 * 1.5); // px from an edge that grabs it
+
+    // What a press at this x would do: resize an edge, move a range, or jump the selected one.
+    function hitTest(clientX) {
+      const n = noteAtX(clientX);
+      const keyPx = rect().width / 128;
+      let best = null; // an edge within reach (the selected range wins ties)
+      S.ranges.forEach((r, index) => {
+        const reach = feel.rangeEdge((r.max + 1 - r.min) * keyPx, keyPx);
+        [['min', r.min], ['max', r.max + 1]].forEach(([mode, edge]) => {
+          const dist = Math.abs(clientX - xOfNote(edge)) - (index === ui.range ? 0.5 : 0);
+          const inside = mode === 'min' ? n >= edge : n < edge;
+          if (dist <= (inside ? reach.inside : reach.outside) && (!best || dist < best.dist)) best = { index, mode, dist };
+        });
+      });
+      if (best) return best;
+      const under = (r) => n >= r.min && n < r.max + 1;
+      const index = under(S.ranges[ui.range]) ? ui.range : S.ranges.findIndex(under);
+      return index >= 0 ? { mode: 'move', index } : { mode: 'jump', index: ui.range };
+    }
+    rangeHit = hitTest;
 
     function set(index, min, max) {
       min = clamp(Math.round(min), 0, 127);
@@ -1645,22 +1691,15 @@
       if (pointers.size > 2) return;
 
       const n = noteAtX(e.clientX);
-      // an edge within reach (the selected range wins ties), else a range under the finger
-      let best = null;
-      S.ranges.forEach((r, index) => [['min', r.min], ['max', r.max + 1]].forEach(([mode, edge]) => {
-        const dist = Math.abs(e.clientX - xOfNote(edge)) - (index === ui.range ? 0.5 : 0);
-        if (!best || dist < best.dist) best = { index, mode, dist };
-      }));
-      const under = (i) => n >= S.ranges[i].min && n < S.ranges[i].max + 1;
-      const inside = under(ui.range) ? ui.range : S.ranges.findIndex((r, i) => under(i));
+      const hit = hitTest(e.clientX);
       const r0 = S.ranges[ui.range];
-      if (best.dist <= edgeGrab()) {
-        ui.range = best.index;
-        g = { mode: best.mode, index: best.index };
-      } else if (inside >= 0) {
-        ui.range = inside;
-        const r = S.ranges[inside];
-        g = { mode: 'move', index: inside, from: n, min: r.min, max: r.max };
+      if (hit.mode === 'min' || hit.mode === 'max') {
+        ui.range = hit.index;
+        g = { mode: hit.mode, index: hit.index };
+      } else if (hit.mode === 'move') {
+        ui.range = hit.index;
+        const r = S.ranges[hit.index];
+        g = { mode: 'move', index: hit.index, from: n, min: r.min, max: r.max };
       } else {
         // jump: centre the selected range on the finger, then keep dragging it
         const width = r0.max - r0.min;
@@ -2034,10 +2073,24 @@
     function paint(at) {
       if (at.col < 0 || at.col >= geo.len) return;
       if (at.col === g.col && at.note === g.note) return;
+      const from = { col: g.col, note: g.note };
+      const put = (col, note) => {
+        send('setNote', { step: col, sub: shownSub(S.steps[col]), note, undo: !g.changed });
+        g.changed = true;
+      };
+      // steps a fast drag jumped over get the notes on the line between
+      if (feel.fillGaps && from.col >= 0 && Math.abs(at.col - from.col) > 1) {
+        const dir = Math.sign(at.col - from.col);
+        const a = geo.index.get(from.note);
+        const b = geo.index.get(at.note);
+        for (let col = from.col + dir; col !== at.col; col += dir) {
+          const t = (col - from.col) / (at.col - from.col);
+          put(col, a == null || b == null ? at.note : geo.rows[Math.round(a + (b - a) * t)]);
+        }
+      }
       g.col = at.col;
       g.note = at.note;
-      send('setNote', { step: at.col, sub: shownSub(S.steps[at.col]), note: at.note, undo: !g.changed });
-      g.changed = true;
+      put(at.col, at.note);
     }
 
     canvas.addEventListener('pointerdown', (e) => {
@@ -2105,7 +2158,7 @@
     };
     canvas.addEventListener('pointerup', end);
     canvas.addEventListener('pointercancel', end);
-    canvas.addEventListener('wheel', (e) => {
+    if (feel.wheel === 'basic') canvas.addEventListener('wheel', (e) => {
       if (!geo || !geo.maxScroll) return;
       e.preventDefault();
       scroll = clamp(scroll + (e.deltaY > 0 ? 1 : -1), 0, geo.maxScroll);
@@ -2115,7 +2168,25 @@
     if (window.ResizeObserver) new ResizeObserver(() => render()).observe(panel);
     else window.addEventListener('resize', () => render());
 
-    return { draw };
+    function scrollBy(rows) {
+      if (!geo || scroll == null) return;
+      scroll = clamp(scroll + rows, 0, geo.maxScroll);
+      render();
+    }
+
+    // The cursor for what a press here would do.
+    function cursorAt(e) {
+      if (!geo) return '';
+      const at = locate(e);
+      if (at.gutter) return geo.maxScroll ? 'grab' : 'default';
+      if (at.strip != null) return 'pointer';
+      if (at.col >= geo.len) return 'pointer';
+      const st = S.steps[at.col];
+      const onNote = st && at.note >= 0 && at.note != null && st.notes.slice(0, st.count).includes(at.note);
+      return onNote ? 'ns-resize' : 'crosshair';
+    }
+
+    return { draw, scrollBy, cursorAt };
   })();
 
   $('#tabbar').addEventListener('click', (e) => {
@@ -2417,5 +2488,18 @@
   });
 
   document.addEventListener('contextmenu', (e) => e.preventDefault());
+
+  // What js/desktop.js builds on.
+  window.Gambler.app = {
+    send, ui, render, roll, rangeHit, turnables, editChance, capturingB,
+    state: () => S,
+    turnPage(dir) { ui.page += dir * (padsPerPage() / 8); render(); },
+    closeOverlay() { // the topmost open popover or sheet; false if there was none
+      if (!popover.hidden) closePopover();
+      else if (!$('#sheet').hidden) $('#sheet').hidden = true;
+      else return false;
+      return true;
+    },
+  };
   bridge.ready();
 })();

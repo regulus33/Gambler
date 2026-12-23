@@ -27,13 +27,14 @@ Targets are named `Gambler2_*` (`PROJECT_NAME` is `Gambler2`); the built product
 - `source/bridge/UiBridge.*`: the only seam between engine and UI. Pushes `state`/`tick`/`noteOff`/`toast`, handles actions.
 - `source/web/WebEditor.*`: plugin window hosting the web view; serves `web/` from BinaryData.
 - `source/ui/`: legacy JUCE component editor (`GAMBLER_WEB_UI=0`). Still compiled; the visual tests render it.
-- `web/`: `index.html`, `css/style.css`, `js/app.js` (UI), `js/bridge.js` (message contract), `js/mock-engine.js`.
+- `web/`: `index.html`, `css/style.css`, `js/app.js` (UI), `js/bridge.js` (message contract), `js/mock-engine.js`, `js/platform.js` (touch or desktop, and gesture thresholds), `js/desktop.js` + `css/desktop.css` (mouse, wheel and hover; inactive on touch).
 - `tests/`: Catch2 tests; snapshot goldens in `tests/snapshots/`.
 - `packaging/`: icons (`icon-ios.svg`, `icon-macos.svg` → `scripts/render-icons.sh`), iOS asset catalog and `Info-iOS.plist`, App Store kit in `packaging/appstore/` (`scripts/render-appstore-screenshots.sh`).
 
 ## Rules of the road
 
 - **UI ⇄ engine changes go through the contract** at the top of `web/js/bridge.js`. When adding or changing an action or state field, update all three: `web/js/app.js`, `source/bridge/UiBridge.cpp`, and `web/js/mock-engine.js` (so the browser preview keeps working).
+- **Desktop-only behaviour** goes in `web/js/desktop.js` / `web/css/desktop.css`, or behind a `platform.feel` value in `web/js/platform.js`. Don't change touch gestures to suit a mouse. Preview with `?platform=desktop` or `?platform=touch`.
 - **File names under `web/` must be unique**: BinaryData flattens directories (`cmake/Assets.cmake`). Anything in `assets/` is embedded in the binary too, so don't put unused files there.
 - **State split**: small automatable values live in APVTS (`source/data/Params.h`); per-step data lives in InternalState. Go through `SequenceState` rather than touching either directly.
 - **Audio thread**: no UI calls, no allocation-heavy work in `processBlock`/`Sequence::tick()`. Audio → UI uses the processor callbacks, which `UiBridge` turns into atomic flags.

@@ -28,6 +28,7 @@ WebEditor::WebEditor (PluginProcessor& p)
       webView (juce::WebBrowserComponent::Options()
                    .withNativeIntegrationEnabled()
                    .withKeepPageLoadedWhenBrowserIsHidden()
+                   .withInitialisationData ("platform", PlatformUtils::isIOS() ? "touch" : "desktop")  // read by web/js/platform.js
                    .withResourceProvider ([] (const juce::String& url) { return provideResource (url); })
                    .withEventListener ("action", [this] (const juce::var& message) {
                        bridge.handleAction (message["action"].toString(), message["payload"]);

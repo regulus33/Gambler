@@ -46,6 +46,13 @@ Gambler makes no sound of its own: it plays your synths. Load it as a MIDI plugi
 
 The **Melody view** shows the same sequence as a piano roll. Drag a note to change it, drag across steps to draw, or drag the note names to scroll. **Zoom** shows only the page of steps the pads show; the strip along the top picks the page.
 
+**With a mouse or trackpad** (desktop builds):
+
+- Scroll over a pad or cycle note to change its pitch, and over a chance bar, knob, scene slider, tempo, length, Roll odds or the range strip to change those. Scroll sideways over the pads or the melody to turn the page.
+- Hold Shift while dragging or scrolling a knob for fine steps. Double-click it to reset.
+- Option-scroll or pinch on the range strip widens or narrows the range.
+- Shift-click **Roll** to keep it on while you move the range or keys. Click it again to stop.
+
 ![Melody view](docs/images/melody-view.png)
 
 **Settings** (⋯ → Settings): clock source (Internal / Host / MIDI clock), tempo and step size, *Restart from step 1 when the host plays* (host sync only; off carries on where it stopped), MIDI output channel, note length, *Play notes while editing*, *Follow the playhead*, and the note colours.
@@ -116,7 +123,7 @@ CI runs the tests on every push and pull request to `main` (`.github/workflows/t
 
 ### Working on the UI without a build
 
-The editor is a web page in [`web/`](web/). Open `web/index.html` in a browser and it runs against a mock engine ([`web/js/mock-engine.js`](web/js/mock-engine.js)), so you can work on the UI without compiling the plugin.
+The editor is a web page in [`web/`](web/). Open `web/index.html` in a browser and it runs against a mock engine ([`web/js/mock-engine.js`](web/js/mock-engine.js)), so you can work on the UI without compiling the plugin. Add `?platform=touch` or `?platform=desktop` to the address to choose the input profile.
 
 ---
 
@@ -131,7 +138,7 @@ source/
   web/WebEditor.*     the plugin window: a WKWebView/WebView2 showing web/
   ui/                 the original JUCE component editor (still built, used by the visual tests)
   data/Params.h       every parameter ID and its range
-web/                  the UI: index.html, css/, js/ (app.js, bridge.js, mock-engine.js)
+web/                  the UI: index.html, css/, js/ (app.js, bridge.js, mock-engine.js; platform.js and desktop.js for desktop)
 tests/                Catch2 tests, including visual snapshots in tests/snapshots/
 packaging/            icons, iOS asset catalog and Info.plist, App Store kit (packaging/appstore/)
 ```

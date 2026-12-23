@@ -1,0 +1,44 @@
+/* Desktop only (html.platform-desktop, set by js/platform.js): hover feedback and
+   mouse affordances. Layout belongs in style.css, which depends on window size alone. */
+.platform-desktop button:disabled { cursor: default; }
+
+.platform-desktop .icon-btn:hover,
+.platform-desktop .tempo:hover,
+.platform-desktop .menu-item:hover { background: var(--raise); }
+.platform-desktop .chip:not(.is-on, .is-follow, .solid):hover,
+.platform-desktop .preset-name:hover,
+.platform-desktop .len:hover { border-color: var(--mute); }
+.platform-desktop .chip:not(.is-on, .is-follow, .solid):hover,
+.platform-desktop .seg button:not(.is-on):hover,
+.platform-desktop .menu-del:hover { color: var(--ink); }
+.platform-desktop .menu-del:hover { background: var(--line); }
+.platform-desktop .action:not(:disabled, .is-on):hover { background: var(--raise); border-color: var(--mute); }
+
+.platform-desktop .pad:not(.is-ghost):hover,
+.platform-desktop .slot:not(.is-add):hover { filter: brightness(1.08); }
+.platform-desktop .pad.is-ghost:hover,
+.platform-desktop .slot.is-add:hover { border-color: var(--mute); color: var(--ink); }
+.platform-desktop .keys path:hover { filter: brightness(0.92); }
+.platform-desktop .page-dot:hover::before { border-color: var(--cream); }
+
+.platform-desktop .seq-grid { cursor: pointer; }
+.platform-desktop .seq-cell:hover { opacity: 1; }
+.platform-desktop .pad-chance:hover b { height: 8px; }
+
+.platform-desktop .knob svg:hover .knob-cap { fill: var(--line); }
+.platform-desktop .model-btn:hover,
+.platform-desktop .lfo-wave:hover,
+.platform-desktop .bar-track:hover,
+.platform-desktop .scene-track:hover,
+.platform-desktop .lock-range:hover { border-color: var(--mute); }
+.platform-desktop .lock-target:hover { text-decoration: underline; }
+.platform-desktop .lock-target.is-dead:hover { text-decoration: line-through; }
+.platform-desktop .lock-len button:hover { color: var(--ink); background: var(--raise); }
+.platform-desktop .lock-edge:hover { filter: brightness(1.15); }
+
+/* no need to select a cycle note first to remove it */
+.platform-desktop .slot.can-remove:hover .slot-x { display: flex; }
+.platform-desktop .slot-x:hover { background: var(--accent); }
+
+.platform-desktop .slider { cursor: pointer; }
+.platform-desktop .colour input { cursor: pointer; }
