@@ -29,7 +29,7 @@ Targets are named `Gambler2_*` (`PROJECT_NAME` is `Gambler2`); the built product
 - `source/ui/`: legacy JUCE component editor (`GAMBLER_WEB_UI=0`). Still compiled; the visual tests render it.
 - `web/`: `index.html`, `css/style.css`, `js/app.js` (UI), `js/bridge.js` (message contract), `js/mock-engine.js`, `js/platform.js` (touch or desktop, and gesture thresholds), `js/desktop.js` + `css/desktop.css` (mouse, wheel and hover; inactive on touch).
 - `tests/`: Catch2 tests; snapshot goldens in `tests/snapshots/`.
-- `packaging/`: icons (`icon-ios.svg`, `icon-macos.svg` → `scripts/render-icons.sh`), iOS asset catalog and `Info-iOS.plist`, App Store kit in `packaging/appstore/` (`scripts/render-appstore-screenshots.sh`).
+- `packaging/`: icons (`icon-ios.svg`, `icon-macos.svg` → `scripts/render-icons.sh`), iOS asset catalog and `Info-iOS.plist`, App Store kit in `packaging/appstore/` (`scripts/edit-appstore-captions.py` edits the caption text and renders; `scripts/render-appstore-screenshots.sh` only renders).
 
 ## Rules of the road
 

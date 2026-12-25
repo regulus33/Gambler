@@ -9,6 +9,7 @@ Working list for the next updates. Talk each item through before building it.
 
 ## Planned
 
+- [ ] **Scale mode (idea 2026-12-26, after 1.1.0).** Today a scale is just a set of lit keys, so it means nothing visually. Pick a key and scale (e.g. C major) instead of toggling keys; steps show scale degrees with their octave instead of note names, and notes quantize within that scale. To discuss: degrees as numbers (1, b3, 5) or Roman numerals (which usually mean chords); colour by degree so the tonic always looks the same; whether changing key or scale moves the melody with it (degree 5 stays degree 5) or only relabels it; how it sits with Bake and with hand-picked keys.
 - [ ] **Ratchet (parked 2026-12-11).** Idea was a per-step burst of up to 8 fast notes played every time the step comes round. Parked: a fast step size (1/32) with longer sequences covers most of it. Revisit only if mixing speeds inside one sequence turns out to matter.
 - [ ] **Built-in synth.** Mirrors the user's Drambo stack. Standalone first; later a second AUv3 (an instrument, new bundle ID and plugin code, keep `Gmbl` unchanged). Only MIT-style code: no GPL (Surge, most VCV ports) in an App Store build.
   - **Voice:** two complex oscillators (Plaits-based, MIT; credit in the licences screen, no Mutable Instruments or module names anywhere). Each has model, harmonics, timbre, morph, level; osc 2 adds octave (−24…+24) and fine tune. Check the speech model's word data origin; drop that model if unclear. Plaits runs at 48 kHz, so resample or retune at other rates.

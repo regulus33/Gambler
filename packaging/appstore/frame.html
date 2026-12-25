@@ -4,14 +4,18 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Gambler Screenshot Frame</title>
-<link href="https://fonts.googleapis.com/css2?family=Inter:wght@500;800;900&family=Space+Grotesk:wght@700&display=swap" rel="stylesheet">
+<script src="captions.js"></script>
 <!--
   One App Store screenshot at its exact pixel size: iPad 13" landscape, 2752 x 2064.
-  Usage: frame.html?n=1   (n = 1..6)
+  Usage: frame.html?n=1   (n = 1..9)
   The app captures inside are iPad mini landscape (2266 x 1488), whose proportions suit the UI best.
+  The text is in captions.js; edit it with scripts/edit-appstore-captions.py, which also shows these frames live.
   Render all of them with scripts/render-appstore-screenshots.sh
 -->
 <style>
+  /* Inter is the app's own font file, so the captions match the UI. Space Grotesk is for the small label. */
+  @font-face { font-family: Inter; src: url("../../web/fonts/Inter-VariableFont.ttf"); font-weight: 100 900; }
+  @font-face { font-family: "Space Grotesk"; src: url("fonts/SpaceGrotesk-Variable.ttf"); font-weight: 300 700; }
   :root {
     --ink: #1E1E1E; --deep: #141414; --bone: #F6EFE6; --muted: #A8A098;
     --coral: #FF6B6B; --gold: #FFD700;
@@ -34,7 +38,7 @@
     color: var(--coral); font-size: calc(var(--u) * 2.1); margin-bottom: calc(var(--u) * 1.1);
   }
   h1 {
-    font-weight: 900; letter-spacing: -0.035em; line-height: 1.02; text-align: center;
+    font-weight: 900; letter-spacing: -0.015em; line-height: 1.02; text-align: center;
     font-size: calc(var(--u) * 6.6); max-width: 22ch; text-wrap: balance;
   }
   h1 em { font-style: normal; color: var(--coral); }
@@ -73,43 +77,31 @@ const SRC = { scale: 'source/mini-scale.png', melody: 'source/mini-melody.png', 
 const SRC_W = 2266, SRC_H = 1488;              // iPad mini landscape capture
 
 // Crops are in source pixels: [x, y, w, h]. Re-tune if you retake the captures with a different layout.
-const SLIDES = [
-  { kicker: 'Probability sequencer', title: 'Every step <em>rolls the dice.</em>',
-    sub: 'A MIDI sequencer that lets chance write the riff and keeps it musical.',
-    kind: 'device', src: 'scale' },
-  { kicker: 'Built-in synth', title: 'A synth <em>built in.</em>',
-    sub: 'Two oscillators with 24 models, a driven ladder filter, delay and two huge reverbs.',
-    kind: 'device', src: 'synth' },
-  { kicker: 'Melody view', title: 'See the <em>whole line.</em>',
-    sub: 'Every roll laid out on a piano roll. Zoom in on a page to slide notes around.',
-    kind: 'device', src: 'melody' },
-  { kicker: 'Lock lanes', title: 'Lock <em>anything.</em>',
-    sub: 'Draw lanes that move synth settings or MIDI CCs, each with its own length. Hold Roll to record new ones.',
-    kind: 'device', src: 'locks' },
-  { kicker: 'Modulation', title: 'Make it <em>move.</em>',
-    sub: 'Three LFOs, an eight-row mod matrix, and an A/B scene slider that morphs the whole sound.',
-    kind: 'device', src: 'mod' },
-  { kicker: 'Scale lock', title: 'Always <em>in key.</em>',
-    sub: 'Pick the notes it may play, then drag, pinch or tap the range right on the keyboard.',
-    kind: 'closeup', src: 'scale', crop: [20, 136, 2232, 712] },
-  { kicker: 'Chance', title: 'Set <em>the odds.</em>',
-    sub: 'Slide the bar on any step to set how often it plays. Hold Roll for fresh notes.',
-    kind: 'closeup', src: 'scale', crop: [858, 1008, 1104, 270] },
-  { kicker: 'Substeps', title: 'Up to <em>8 notes</em> per step.',
-    sub: 'Each step cycles through its own little melody. Roll, nudge and shuffle in one tap.',
-    kind: 'closeup', src: 'scale', crop: [20, 850, 2228, 628] },
-  { kicker: 'Free & open source', title: 'Play it <em>anywhere.</em>',
-    sub: 'Play the built-in synth on its own, or load it as an AUv3 MIDI plugin inside your favourite host.',
-    kind: 'closing' },
+const VISUALS = [
+  { kind: 'device', src: 'scale' },
+  { kind: 'device', src: 'synth' },
+  { kind: 'device', src: 'melody' },
+  { kind: 'device', src: 'locks' },
+  { kind: 'device', src: 'mod' },
+  { kind: 'closeup', src: 'scale', crop: [20, 136, 2232, 712] },
+  { kind: 'closeup', src: 'scale', crop: [858, 1008, 1104, 270] },
+  { kind: 'closeup', src: 'scale', crop: [20, 850, 2228, 628] },
+  { kind: 'closing' },
 ];
 
-const n = Math.min(Math.max(parseInt(new URLSearchParams(location.search).get('n'), 10) || 1, 1), SLIDES.length);
-const slide = SLIDES[n - 1];
+const n = Math.min(Math.max(parseInt(new URLSearchParams(location.search).get('n'), 10) || 1, 1), VISUALS.length);
 const frame = document.getElementById('frame');
 const u = Math.min(W, H) / 100;
 frame.style.cssText = `--w:${W}px; --h:${H}px; --u:${u}px`;
-frame.innerHTML = `<div class="kicker">${slide.kicker}</div><h1>${slide.title}</h1>
-  <p class="sub">${slide.sub}</p><div class="stage" id="stage"></div>`;
+
+const esc = (t) => String(t || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+const rich = (t) => esc(t).replace(/\*(.+?)\*/g, '<em>$1</em>'); // *words* are coral
+
+// Also called by the caption editor on every keystroke
+window.renderSlide = (caption) => {
+const slide = { ...VISUALS[n - 1], ...caption };
+frame.innerHTML = `<div class="kicker">${esc(slide.kicker)}</div><h1>${rich(slide.title)}</h1>
+  <p class="sub">${esc(slide.sub)}</p><div class="stage" id="stage"></div>`;
 
 // Size the visual to whatever space the caption leaves
 const stage = document.getElementById('stage');
@@ -132,11 +124,13 @@ if (slide.kind === 'device') {
 } else {
   stage.innerHTML = `<div class="closing"><img src="source/icon.png" alt="">
     <div class="pills">
-      <span class="hot">Free</span><span class="hot">Open source</span><span>Built-in synth</span><span>Lock lanes</span>
-      <span>A/B scenes</span><span>AUv3 MIDI plugin</span><span>Standalone app</span><span>Host &amp; MIDI clock sync</span>
-      <span>MIDI Learn</span><span>Melody view</span><span>Presets</span><span>MIDI file export</span>
+      ${(slide.pills || []).map((p) => /^\*.*\*$/.test(p) ? `<span class="hot">${esc(p.slice(1, -1))}</span>` : `<span>${esc(p)}</span>`).join('')}
     </div></div>`;
 }
+};
+// Draw once, when the fonts are in: a second drawing could be caught halfway by the screenshot
+Promise.all(['900 100px Inter', '500 100px Inter', '700 100px "Space Grotesk"'].map((f) => document.fonts.load(f)))
+  .then(() => window.renderSlide(window.CAPTIONS[n - 1]));
 </script>
 </body>
 </html>

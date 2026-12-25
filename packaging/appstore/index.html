@@ -188,7 +188,7 @@
     <div class="note">
       <b>These are iPad 13" landscape (2752 × 2064), the size App Store Connect asks for;</b> it scales them down for smaller iPads.
       The app screens inside are real iPad mini landscape captures (<code>source/mini-scale.png</code>, <code>source/mini-melody.png</code>),
-      whose proportions suit the UI best. To change them, retake those captures and run <code>./scripts/render-appstore-screenshots.sh</code>.
+      whose proportions suit the UI best. To change the text, run <code>./scripts/edit-appstore-captions.py</code>. To change the app screens, retake those captures and run <code>./scripts/render-appstore-screenshots.sh</code>.
       The app is iPad-only, so no iPhone set is needed.
     </div>
   </section>
@@ -219,6 +219,7 @@
   <footer>Files: <code>packaging/appstore/</code> · icon source <code>packaging/icon-ios.svg</code> → <code>scripts/render-icons.sh</code> · screenshots → <code>scripts/render-appstore-screenshots.sh</code></footer>
 </main>
 
+<script src="captions.js"></script>
 <script>
 const REPO = 'https://github.com/regulus33/Gambler';
 
@@ -285,6 +286,7 @@ Also new:
 • Chaos in the ⋯ menu: a random synth sound, mod matrix and lanes in one tap, with an undo
 • No more magnifier bubble when you double-tap and hold
 • Smoother scrolling and lighter redraws while playing
+• Fixed audio dropouts that could happen in busy projects, and tightened sync with the host
 
 Found a bug or have an idea? Tap ⋯ → Report a bug.` },
   { id: 'seller', label: 'Seller / developer name', limit: 0, hint: 'Comes from your Apple Developer account (individual), so it shows as your name.',
@@ -404,7 +406,7 @@ document.getElementById('more').onclick = e => {
 };
 
 // ---- screenshots ----
-const SHOTS = ['Every step rolls the dice', 'A synth built in', 'See the whole line', 'Lock anything', 'Make it move', 'Always in key', 'Set the odds', 'Up to 8 notes per step', 'Play it anywhere'];
+const SHOTS = window.CAPTIONS.map((c) => c.title.replace(/\*/g, '').replace(/[."<>]/g, ''));
 const bust = '?v=' + Date.now();
 document.getElementById('shots').innerHTML = SHOTS.map((t, i) => `<img src="screenshots/ipad-${i + 1}.png${bust}" alt="${t}">`).join('');
 document.getElementById('gallery').innerHTML = SHOTS.map((t, i) => `<figure>

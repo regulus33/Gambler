@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Screenshot captions</title>
+<!-- Served by scripts/edit-appstore-captions.py, which saves captions.js and renders the images. -->
+<script src="captions.js"></script>
+<style>
+  @font-face { font-family: Inter; src: url("../../web/fonts/Inter-VariableFont.ttf"); font-weight: 100 900; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #1E1E1E; color: #F6EFE6; font: 15px/1.5 Inter, sans-serif; }
+  header { position: sticky; top: 0; z-index: 2; background: #1E1E1E; border-bottom: 1px solid #3a3a3a; padding: 14px 24px; display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
+  h1 { font-size: 18px; margin: 0; }
+  #status { color: #A8A098; flex: 1; min-width: 180px; }
+  #status.bad { color: #FF6B6B; }
+  button { font: 700 14px Inter, sans-serif; color: #1E1E1E; background: #FFF3DF; border: 0; border-radius: 6px; padding: 11px 18px; cursor: pointer; }
+  button.quiet { background: none; color: #F6EFE6; border: 1px solid #4a4a4a; padding: 7px 12px; }
+  button:disabled { opacity: .5; cursor: default; }
+  :focus-visible { outline: 2px solid #FF6B6B; outline-offset: 2px; }
+  main { max-width: 1300px; margin: 0 auto; padding: 8px 24px 60px; }
+  .tip { color: #A8A098; }
+  .row { display: grid; grid-template-columns: minmax(280px, 1fr) minmax(0, 1.5fr); gap: 28px; padding: 26px 0; border-top: 1px solid #333; }
+  .row:first-of-type { border-top: 0; }
+  h2 { font-size: 15px; margin: 0 0 12px; }
+  label { display: block; font-size: 13px; color: #A8A098; margin-bottom: 12px; }
+  input, textarea { display: block; width: 100%; margin-top: 4px; background: #282828; color: #F6EFE6; border: 1px solid #4a4a4a; border-radius: 6px; padding: 9px 11px; font: 15px/1.45 Inter, sans-serif; resize: vertical; }
+  .view { position: relative; overflow: hidden; aspect-ratio: 2752 / 2064; border-radius: 8px; background: #141414; }
+  .view iframe { position: absolute; left: 0; top: 0; width: 2752px; height: 2064px; border: 0; transform-origin: 0 0; pointer-events: none; }
+  @media (max-width: 800px) { .row { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>Screenshot captions</h1>
+  <span id="status" role="status">Edits save as you type.</span>
+  <button id="render">Regenerate images</button>
+</header>
+<main>
+  <p class="tip">Put *asterisks* around words to make them coral. The previews are the real frames, so what you see is what gets rendered.</p>
+  <div id="rows"></div>
+</main>
+<script>
+const caps = window.CAPTIONS;
+const opened = JSON.parse(JSON.stringify(caps));
+const status = document.getElementById('status'), renderBtn = document.getElementById('render');
+const say = (text, bad) => { status.textContent = text; status.classList.toggle('bad', !!bad); };
+
+async function post(path, data) {
+  let res;
+  try { res = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) }); }
+  catch (e) { throw new Error('the editor script has stopped. Start it again, keep this page open, then edit any field'); }
+  if (!res.ok) throw new Error(await res.text());
+}
+
+// Saves run one after another, so an older one can never land last
+let timer = null, dirty = false, chain = Promise.resolve();
+function save() {
+  clearTimeout(timer);
+  chain = chain.catch(() => {}).then(async () => {
+    if (!dirty) return;
+    dirty = false;
+    try { await post('/save', caps); if (!renderBtn.disabled) say('Saved. Regenerate when you\u2019re ready.'); }
+    catch (e) { dirty = true; say('Not saved: ' + e.message, true); throw e; }
+  });
+  return chain;
+}
+function changed(i) {
+  dirty = true;
+  const win = rows[i].frame.contentWindow;
+  if (win && win.renderSlide) win.renderSlide(caps[i]);
+  clearTimeout(timer);
+  timer = setTimeout(() => save().catch(() => {}), 500);
+}
+addEventListener('beforeunload', (e) => { if (dirty) e.preventDefault(); });
+
+const rows = caps.map((cap, i) => {
+  const row = document.createElement('section');
+  row.className = 'row';
+  row.innerHTML = `<div><h2>${i + 1} of ${caps.length}</h2></div><div class="view"><iframe tabindex="-1" title="Preview of screenshot ${i + 1}" src="frame.html?n=${i + 1}"></iframe></div>`;
+  const form = row.firstChild, inputs = [];
+  const add = (label, key, lines) => {
+    const wrap = document.createElement('label'), input = document.createElement(lines ? 'textarea' : 'input');
+    if (lines) input.rows = lines;
+    const show = () => { input.value = key === 'pills' ? cap.pills.join('\n') : cap[key]; };
+    show();
+    input.addEventListener('input', () => {
+      cap[key] = key === 'pills' ? input.value.split('\n').map((s) => s.trim()).filter(Boolean) : input.value;
+      changed(i);
+    });
+    inputs.push(show);
+    wrap.append(label, input);
+    form.append(wrap);
+  };
+  add('Small label', 'kicker');
+  add('Headline', 'title');
+  add('Subtitle', 'sub', 3);
+  if (cap.pills) add('Tags, one per line', 'pills', 12);
+  const undo = document.createElement('button');
+  undo.className = 'quiet';
+  undo.textContent = 'Undo my changes';
+  undo.addEventListener('click', () => { Object.assign(cap, JSON.parse(JSON.stringify(opened[i]))); inputs.forEach((f) => f()); changed(i); });
+  form.append(undo);
+  document.getElementById('rows').append(row);
+  const view = row.lastChild, frame = view.firstChild;
+  frame.addEventListener('load', () => frame.contentWindow.renderSlide(cap));
+  new ResizeObserver(() => { frame.style.transform = `scale(${view.clientWidth / 2752})`; }).observe(view);
+  return { frame };
+});
+
+renderBtn.addEventListener('click', async () => {
+  renderBtn.disabled = true;
+  say('Rendering all nine images\u2026');
+  try { await save(); await post('/render', null); say('Done. New images are in packaging/appstore/screenshots.'); }
+  catch (e) { say('Rendering failed: ' + e.message, true); }
+  renderBtn.disabled = false;
+});
+</script>
+</body>
+</html>
