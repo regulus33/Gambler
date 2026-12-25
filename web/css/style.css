@@ -257,6 +257,8 @@ button:focus-visible, input:focus-visible, select:focus-visible, [tabindex]:focu
   touch-action: none; cursor: ns-resize; transition: transform 0.08s ease-out;
 }
 .pad-note { font-size: clamp(13px, 4.2vh, 22px); font-weight: 700; letter-spacing: -0.01em; }
+/* octave number after a note name, on pads and cycle notes */
+.oct { font-size: max(9px, 0.66em); font-weight: 500; letter-spacing: 0; margin-left: 0.08em; opacity: 0.75; }
 .pad-index { position: absolute; top: 6px; left: 8px; font-size: 10px; font-weight: 700; opacity: 0.55; font-variant-numeric: tabular-nums; }
 .pad.is-rest { background: var(--rest); color: var(--mute); }
 .pad.is-ghost { background: none; border: 1.5px dashed var(--line); color: var(--mute); cursor: pointer; }

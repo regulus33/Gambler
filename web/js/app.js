@@ -23,6 +23,8 @@
   const NOTE_NAMES = ['C', 'Db', 'D', 'Eb', 'E', 'F', 'Gb', 'G', 'Ab', 'A', 'Bb', 'B'];
   const SUBDIV_LABELS = ['1/4', '1/8', '1/16', '1/32'];
   const noteName = (n) => (n < 0 ? '' : NOTE_NAMES[n % 12] + (Math.floor(n / 12) - 1));
+  // on steps the pitch is what you scan for, so the octave is set smaller and lighter
+  const noteHTML = (n) => (n < 0 ? '' : NOTE_NAMES[n % 12] + '<small class="oct">' + (Math.floor(n / 12) - 1) + '</small>');
 
   const PITCH_PX = 16;    // vertical drag distance per scale degree
 
@@ -287,7 +289,7 @@
         (isNote && selStep.count > 1 ? ' can-remove' : '') +
         (isNote && selStep.count > 1 && i === shownSub(selStep) ? ' is-cur' : ''));
       setVar(root, '--c', note >= 0 ? S.colours[note % 12] : '');
-      setHTML(slot.note, isAdd ? icons.plus : note >= 0 ? noteName(note) : '\u2013');
+      setHTML(slot.note, isAdd ? icons.plus : note >= 0 ? noteHTML(note) : '\u2013');
       setAttr(root, 'aria-label', isAdd ? 'Add a note to this step\u2019s cycle' : 'Cycle note ' + (i + 1));
     });
 
@@ -317,7 +319,7 @@
         (!ghost && st.chance < 100 ? ' is-chancy' : ''));
       setVar(pad.root, '--c', note >= 0 ? S.colours[note % 12] : '');
       setText(pad.index, abs + 1);
-      setText(pad.note, ghost ? '' : chancing ? (capturingB() ? 'B ' : '') + editChance(st) + '%' : note >= 0 ? noteName(note) : '\u2013');
+      setHTML(pad.note, ghost ? '' : chancing ? (capturingB() ? 'B ' : '') + editChance(st) + '%' : note >= 0 ? noteHTML(note) : '\u2013');
       pad.chance.hidden = ghost;
       // the bar is A's chance; B's, where it differs, is a mark on it
       setVar(pad.chance, '--chance', ghost ? '' : st.chance + '%');
